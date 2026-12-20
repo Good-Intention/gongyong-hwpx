@@ -6,18 +6,18 @@
 
 하는 일(모두 한글이 열 때 직접 계산하는 문단·칸 설정이라 어림 오차가 없다):
   1. 줄 나눔을 어절(띄어쓰기) 단위로
-  2. 단락 사이 여백: ○ 위 간격을 문서에서 가장 많이 쓴 값(없으면 6pt)으로 맞춤 — 쪽이 늘면 4·3·2pt로 줄이고 그래도 늘면
-     넣지 않음, 그 ○ 줄은 아래 줄과 같은 쪽에(다음 문단과 함께 — ○ 줄에만). □ 앞 빈 줄 높이를 한 가지로(뚜렷한 다수가 있을 때)
+  2. 단락 사이 여백: 작성자가 ○ 사이를 문단 위 간격으로 띄운 문서(○의 절반 넘게)만 빠진 ○를 그 값으로 맞춤 — 쪽이 늘면 줄이고 그래도 늘면
+     넣지 않음. 위 간격을 쓰지 않은 문서에는 새로 넣지 않음(v2.18 — 사람은 빈 줄로 띄움). □ 앞 빈 줄 높이를 한 가지로(뚜렷한 다수가 있을 때)
   3. 위아래 정렬: 두 줄 이상인 머리 기호 문단(○ - · ‣ * ※ 등)의 둘째 줄을 괄호 이름표·쌍점·머리 기호 뒤 첫 글자에 맞춤,
      표 칸 글은 세로 가운데
-  4. 끝 줄 두세 글자(사용자 원칙): 자간을 줄여(-18%까지) 윗줄로 올리고, 겹칠 만큼이면 윗줄 낱말을 함께 내려 끝 줄을 다섯 글자
-     넘게 — 윗줄에 빈 곳이 남지 않게 자간을 늘림(실제 값 +5%까지). 줄 바꿈으로 끝나 비는 줄도 같게
+  4. 끝 줄 두세 글자·다음 낱말이 넘어가 벌어지는 줄(사용자 원칙): 문단 통째 자간을 줄여(-18%까지) 윗줄로 올림. 못 올리면 그대로 두고
+     자리를 알림 — 줄 바꿈을 넣거나, 자간을 늘리거나, 글자마다 자간을 주지 않음(v2.18 — 사람이 이어서 고칠 수 있게)
 
   5. 표 칸 글도 본문과 같은 규칙으로(표 안에 보고서가 들어가는 양식 — 사용자 2026-11-09): 폭은 칸 안쪽 폭, 많이 쓴 값은 칸마다,
-     ○·□ 위 간격은 칸 높이 안에서. 일부러 벌린 빈칸(팀명 칸·날짜·서명란)은 그대로. 표 칸만: 붙어 보이는 줄 간격은 칸 높이 안에서
+     ○·□ 위 간격은 그 칸이 이미 쓰던 값으로만, 칸 높이 안에서. 일부러 벌린 빈칸(팀명 칸·날짜·서명란)은 그대로. 표 칸만: 붙어 보이는 줄 간격은 칸 높이 안에서
      넓히고, □와 같은 자리에서 시작한 ○·-는 □보다 들임
 
-바꾸지 않는 것: 글자(빈칸 → 고정폭 빈칸, 끝 줄 균형용 빈칸 ↔ 줄 바꿈뿐 — 보이는 글은 같음), 글꼴, 크기, 기호, 문체,
+바꾸지 않는 것: 글자(빈칸 수와, 더는 필요 없는 줄 바꿈 → 빈칸뿐 — 보이는 글은 같음), 글꼴, 크기, 기호, 문체,
 본문 줄 간격 비율·들여쓰기, 쪽 나눔, 쪽 수, 표 칸 너비, ○ 줄 밖의 다음 문단과 함께, 차례.
 **보고서 원칙(근거법령 1번·요약 상자·항목 수·■ 표 제목·네 글자 붙여 쓰기·괄호 작게 등)과 그 검사는 부르지 않는다**
 (2026-11-07 시험: 작성 도구로 정돈하면 근거 조문을 맨 앞으로 옮기고 글을 고치라고 함 — 사용자 결정 2026-11-08 '문체 그대로').
@@ -37,26 +37,21 @@ from hwpx_lib import (UNIT_RE, COMPOSE_CHAR, HWPUNIT_PER_MM, INVISIBLE_RE, KEYCA
                       page_info, para_pics, para_runs, para_tables, para_text, plain_run, run_tabs, run_text, set_run_text,
                       split_marker, table_grid, text_marks, pct_range, is_num_char, same_path, tight_marker_end, quote_indent,
                       is_narrative, OMIT_MARK_RE, label_long)
-from layout import FIT_FLOOR, FW_EM, Layout, Metrics, spacing_after  # noqa: E402
-from spaces import compact_fw, lead_to_margin, protect_lead  # noqa: E402
+from layout import FIT_FLOOR, Layout, Metrics  # noqa: E402
+from spaces import lead_to_margin, shift_spacing  # noqa: E402
 from build_base import DATE_LINE_RE, SKILL_VERSION, read_doc_meta  # noqa: E402
-from fit_base import CONNECTORS, REF_RE, fill_last_line  # noqa: E402
+from fit_base import LOOSE, REF_RE  # noqa: E402
 from hwpx_lib import fix_note  # noqa: E402
-from fit_lines import loose_hint, opener_cut  # noqa: E402 — 기호 앞 줄 바꿈 자리(작성 모드 opener_breaks와 같은 셈)
+from fit_lines import loose_hint  # noqa: E402
 from fit_tables import TableFit  # noqa: E402 — 제목 걸친 상자 찾기(_caption_content)를 작성 모드와 같게
 
-FW = "⎵"  # 고정폭 빈칸(1/4 글자, 양쪽 정렬 때 늘어나지 않음)
-O_GAP_DEFAULT = 600  # ○ 위 간격 기본(6pt) — 문서에 ○ 위 간격을 쓴 곳이 없을 때(기본 양식 값)
 O_GAP_FALLBACK = (400, 300, 200)  # 쪽이 늘면 줄여 볼 ○ 위 간격(4·3·2pt)
 HANG_MAX = 0.4  # 내어쓰기가 본문 폭의 이 비율을 넘으면(이름표가 너무 김) 하지 않음
 CELL_HANG_MAX = 0.10  # 표 칸은 둘째 줄을 이름표·쌍점 뒤에 맞추는 폭이 칸 안쪽 폭의 이 비율을 넘으면 머리 기호 뒤에 — 깊이 들이면 줄이 늘어남(사용자 표 안 보고서 139mm 칸: '- .env :' 13.5mm는 쌍점 뒤, '○ 받기 :' 16mm는 머리 기호 뒤)
 NEAR_WRAP = 0.88  # 한 줄로 어림했어도 이만큼 차면 둘째 줄 맞춤을 걸어 둠(어림 오차로 한글이 줄을 넘길 수 있음)
 SHORT_LAST = 4  # 끝 줄에 이 글자 수 이하(빈칸 빼고)만 남으면 자간을 줄여 윗줄로 올림 — 사용자 원칙 '두서너 자'
-PUSH_LO, PUSH_HI = 5, 10  # 올리면 겹칠 때 끝 줄을 이만큼(빈칸 뺀 글자 수) 되게 내림 — 사용자 '다섯 글자 넘게'(작성 모드 7~10자). 가장 적게 내리는 자리를 골라 윗줄 빈 곳을 작게
-WIDEN_MAX = PROFILE["spacing_max_pct"]  # 자간을 늘릴 때 상한(%) — 사용자 원칙 '늘리는 것은 +5%까지'
 FULL = 0.95  # 윗줄을 이만큼 채우면 '빈 곳 없음'으로 봄
 PULL = 0.97  # 줄이 이보다 덜 차면(다음 낱말이 넘어가 빈칸이 벌어짐) 자간을 줄여 다음 낱말을 당김 — 사용자 원칙(작성 모드와 같음)
-SPARSE = 0.85  # 당기지 못하고 이보다 덜 차면 자간을 조금 늘려(+5%p까지) 빈칸이 덜 벌어지게
 # 자간 맞춤을 하는 글꼴: 한글과 줄 바꿈을 맞대어 본 글꼴 + 폭 표가 한글 그림과 ±0.3%로 맞은 함초롬 두 글꼴(정돈 실험 2026-11-08)
 TIDY_FONTS = {"함초롬바탕", "함초롬돋움"}
 LABEL_RE = re.compile(r"\((?P<core>[^()\n]{1,12})\)")  # 괄호 이름표
@@ -115,8 +110,7 @@ def _clean_text(text):
 
 
 def _only_breaks(a, b):
-    """b가 a에서 줄 바꿈만 달라졌는가: 빈칸 → 줄 바꿈(끝 줄 균형·연결어), 낱말 안에 줄 바꿈 끼움(여는 기호 앞 — opener_lines),
-    줄 바꿈 → 빈칸(줄 바꿈 풀기). 글자가 빠지거나 더해지면 False."""
+    """b가 a에서 줄 바꿈만 달라졌는가(줄 바꿈 → 빈칸·없앰). 글자가 빠지거나 더해지면 False."""
     i = j = 0
     while i < len(a) and j < len(b):
         if a[i] == b[j]:
@@ -174,7 +168,6 @@ class Tidier:
         self.metrics = Metrics()
         self.lay = Layout(self.styles, self.metrics)
         self.lay.move_whole = False  # 쪽 어림은 한글이 하는 대로(쪽 나눔을 박지 않음)
-        self.lay.head_of = self.head_len
         self.secs = [self.pkg.xml(n) for n in self.pkg.sections()]
         self.form_tbls, self.made_all, self.narr = set(), "", ""  # 아래 표시를 읽은 뒤 채움
         self.changes = {}  # 문단 → [무엇을 바꿨나]
@@ -358,12 +351,11 @@ class Tidier:
             return
         prevs = [self.styles.para.get(p.get("paraPrIDRef"), {}).get("prev", 0) for _, p in os_]
         nonzero = [v for v in prevs if v > 0]
-        if not nonzero and self.made_all and not self.gaps:
-            # 만든 문서에 ○ 위 간격이 하나도 없으면 견본이 그렇게 둔 것 — 넣지 않고 알림만(받은 요청 2026-11-22 11번: 190% 의뢰서에
-            # 3곳 넣어 쪽 배치가 바뀜). 넣으려면 --gap
-            self.notes.append(f"○ 위 간격이 없는 문서(견본대로 만든 문서)라 ○ {len(os_)}곳은 위 간격 없이 그대로 두었습니다 — 넣으려면 --gap 6.")
+        if not self.gaps and 2 * len(nonzero) < len(os_):
+            # 작성자가 ○ 사이를 문단 위 간격으로 띄우지 않은 문서 — 새로 넣지 않음(v2.18, 사용자 2026-12-17 '줄간은 새줄이나 줄간격 넓히기로').
+            # 사람이 이어서 고칠 때 눈에 안 보이는 간격이 줄마다 달라지지 않게. 사용자가 따로 바라면 --gap
             return
-        target = Counter(nonzero).most_common(1)[0][0] if nonzero else O_GAP_DEFAULT
+        target = max(self.gaps) if self.gaps else Counter(nonzero).most_common(1)[0][0]
         todo = [(p, cur) for (k, p), cur in zip(os_, prevs)
                 if cur < target and not (k and is_blank(self.body[k - 1]))]  # 빈 줄로 이미 띄운 ○는 두 번 띄우지 않음
         if not todo:
@@ -400,7 +392,7 @@ class Tidier:
             if cur < g:
                 self.mark(p, f"○ 위 간격 {cur / 100:g} → {g / 100:g}pt")
                 n += 1
-        why = "문서에서 가장 많이 쓴 값" if nonzero else "문서에 ○ 위 간격이 없어 기본값"
+        why = "사용자가 준 값" if self.gaps else "문서에서 가장 많이 쓴 값"
         if g < target:
             why = f"{why} {target / 100:g}pt를 넣으면 쪽이 늘어나 줄임"
         self.notes.append(f"○ 위 간격을 {g / 100:g}pt로 맞춘 문단 {n}개({why}).")
@@ -528,10 +520,6 @@ class Tidier:
             self.notes.append(f"□ 앞 빈 줄 {n}개의 높이를 {which}({h0 / HWPUNIT_PER_MM:.1f}mm)과 같게 했습니다.")
 
     # ------------------------------------------------------------ 3. 위아래 정렬
-    def _fw_per_space(self, run):
-        font = self.styles.char.get(run.get("charPrIDRef"), {}).get("font")
-        return max(1, round(self.metrics.em(font, " ") / FW_EM))
-
     @staticmethod
     def split(text):
         """머리 기호 나누기 — 작성 모드가 아는 기호에 전임자 문서에 흔한 ‣ ▸ ▹ ➢ ➤ ✓ ◦ 를 더함(다른 것은 hwpx_lib와 같음).
@@ -625,7 +613,7 @@ class Tidier:
         return got
 
     def _hang_one(self, p, box_w, in_cell=False):
-        """문단 하나의 둘째 줄을 맞춘다. 돌려주는 것: 'done'·'indent'(첫 줄 들여쓰기를 바꿔 맞춤)·'fw'(머리 빈칸만 고정폭으로, 내어쓰기는 그대로)·
+        """문단 하나의 둘째 줄을 맞춘다(내어쓰기로만 — 빈칸은 바꾸지 않음). 돌려주는 것: 'done'·'indent'(첫 줄 들여쓰기를 바꿔 맞춤)·
         'break'(줄 바꿈 문단)·'tab'·'grew'·None. 기준을 밝히면(self.hang_at) 0.4글자 허용 없이 그 자리에 정확히, 한 줄 문단에도 걸어 두고
         (나중에 글이 늘어도 맞게), 맞추지 못한 문단은 까닭을 _hang_skip에 남긴다(사용자 2026-11-10)."""
         text = para_text(p)
@@ -671,11 +659,7 @@ class Tidier:
                 self._hang_skip[p] = "머리 기호 뒤를 탭으로 띄운 문단(탭 자리는 문서 설정마다 달라 어림하지 않음)"
             return "tab"
         n0 = len(lines0)
-        # 양쪽 정렬이면 머리(기호·이름표 앞뒤)의 보통 빈칸이 늘어나 첫 줄 글 시작이 밀린다 — 그런 빈칸이 남아 있으면 내어쓰기가 허용치 안이어도
-        # '이미 맞춤'으로 보지 않고 먼저 고정폭 빈칸으로 바꾼 뒤 판단(사용자 2026-11-10 구동안내서: ○ 13.20pt·- 7.60pt 내어쓰기가 계산 폭
-        # 14.55·8.83pt와 허용치 안이라 건너뛰어, 기호 뒤 보통 빈칸이 양쪽 정렬로 늘어남)
-        stretchy = " " in text[:k] and pp.get("align") in ("JUSTIFY", "DISTRIBUTE", None)
-        if not strict and not stretchy and any(near(chs, j) for j in self.aligned_spots(text)):
+        if not strict and any(near(chs, j) for j in self.aligned_spots(text)):
             return None  # 작성자가 이미 머리 기호·이름표·쌍점 뒤에 맞춰 둔 문단
         if sum(c[1] for c in chs[:k]) + indent > box_w * HANG_MAX:
             if strict:
@@ -693,56 +677,26 @@ class Tidier:
             long_label = label_long(*self.lay.para_lines(p, box_w))
             p.set("paraPrIDRef", pid0)
             if long_label:
-                at = lambda x: len(self.split(x)[0])  # noqa: E731 — 빈칸을 고정폭으로 바꾼 뒤 다시 잴 때도 같은 기준
-                k = at(text)
+                k = len(self.split(text)[0])
 
         def grew():
-            """맞췄더니 줄이 늘었으면 되돌림 — 2줄이 3줄이 되어 1쪽 문서가 2쪽이 됨(평가 2026-11-09). 표 칸은 먼저 내용 자간으로 줄 수를 지켜 본다
+            """맞췄더니 줄이 늘었으면 되돌림 — 2줄이 3줄이 되어 1쪽 문서가 2쪽이 됨(평가 2026-11-09). 표 칸은 먼저 문단 자간으로 줄 수를 지켜 본다
             (왼쪽 끝으로 나온 둘째 줄이 ○와 같은 자리에 있으면 수준이 흐려짐 — 사용자 표 안 보고서)."""
             if len(self.lay.para_lines(p, box_w)[1]) <= n0:
                 return False
             if in_cell:
                 got = self._keep_lines(p, box_w, n0)
                 if got is not None:
-                    self.mark(p, f"줄이 늘지 않게 내용 자간 {got[0]:+d}%")
+                    self.mark(p, f"줄이 늘지 않게 문단 자간 {got[0]:+d}%")
                     return False
             p.set("paraPrIDRef", pid0)
             self._restore_runs(p, state0)
             self._hang_retry.append((p, box_w, in_cell))
             return True
 
-        # 머리 기호 앞뒤 보통 빈칸을 고정폭 빈칸으로(첫 줄이 양쪽 정렬로 늘어나도 내용 시작 자리가 그대로)
-        text0 = text
-        pos = 0
-        for r in para_runs(p):
-            t = run_text(r)
-            start, pos = pos, pos + len(t)
-            if start >= k:
-                break
-            cut = min(len(t), k - start)
-            new = t[:cut].replace(" ", FW * self._fw_per_space(r)) + t[cut:]
-            if new != t and plain_run(r):
-                edit_run_text(r, new, self.tab_proto)
-        text = para_text(p)
-        k = at(text)
-        if stretchy and " " in text[:k]:
-            # 형광펜 등 표시가 있는 조각이라 바꾸지 못한 빈칸 — 양쪽 정렬에서 늘어날 수 있어 '맞춤'으로 볼 수 없음
-            self._restore_runs(p, state0)
-            self._hang_skip[p] = "머리 빈칸이 표시(형광펜 등) 조각 안이라 고정폭으로 바꾸지 못함 — 양쪽 정렬에서 늘어날 수 있음"
-            return None
-        converted = text != text0
         kind = "머리 기호" if k == len(self.split(text)[0]) else self.head_kind(text)
-        chs, _ = self.lay.para_lines(p, box_w)
         hang = sum(c[1] for c in chs[:k])
         em = self._em_at(chs, k)
-        fw_note = "머리 기호 뒤 빈칸을 고정폭으로(양쪽 정렬에서 늘어나지 않게"
-        if not strict and not indent and converted and any(near(chs, j) for j in self.aligned_spots(text)):
-            # 빈칸을 고정폭으로 바꾼 뒤에도 작성자 내어쓰기가 허용치 안 — 내어쓰기는 그대로(작성자 서식), 빈칸만 바꿈
-            if grew():
-                return "grew"
-            self.mark(p, fw_note + ", 내어쓰기는 그대로)")
-            self._hang_log.append((p, box_w, in_cell, "kept"))
-            return "fw"
         if indent:
             # 첫 줄 들여쓰기 Y → 왼쪽 여백을 Y만큼 늘리고 내어쓰기로(첫 줄 자리는 그대로, 둘째 줄은 내용 첫 글자 밑)
             pid = self.hedit.para_margin(p.get("paraPrIDRef"), "left", pp.get("left", 0) + indent)
@@ -759,12 +713,7 @@ class Tidier:
             return "indent"
         if abs(cur - hang) <= 0.05 * em:
             self._hang_log.append((p, box_w, in_cell, "set"))
-            if not converted:
-                return None
-            if grew():
-                return "grew"
-            self.mark(p, fw_note + ")")
-            return "fw"
+            return None
         p.set("paraPrIDRef", self.hedit.para_hang(p.get("paraPrIDRef"), hang))
         if grew():
             return "grew"
@@ -838,8 +787,7 @@ class Tidier:
         return min(fills) if fills else 1.0
 
     def quote_align(self):
-        """조문 상자 인용 글의 왼쪽·가운데 정렬을 양쪽 정렬로 — 둘째 줄 맞춤(hangs)보다 먼저 해야 그 단계가 양쪽 정렬에서 늘어나는 머리 빈칸을
-        고정폭으로 바꾼다(나중에 바꾸면 두 번째 정돈에서야 바뀜 — 105쪽 예산 문서 시험 2026-11-10). 자간은 quote_fit이 나중에."""
+        """조문 상자 인용 글의 왼쪽·가운데 정렬을 양쪽 정렬로(둘째 줄 맞춤보다 먼저). 자간은 quote_fit이 나중에."""
         self._quote_aligned = 0
         for tc, _ in self._quote_cells():
             for p in cell_paras(tc):
@@ -862,11 +810,11 @@ class Tidier:
                                      + ("(왼쪽 끝)" if not lvl else f"({lvl * 2}칸)"))
 
     def quote_fit(self):
-        """제목 걸친 상자(조문 발췌 등) 안 인용 글은 양쪽 정렬로 두고 자간만 바꿔 줄마다 끝선까지 고르게 — 작성 모드 fit_quotes와 같은 셈
-        (사용자 2026-11-10 '조문 상자 안의 끝도 양끝이 맞아야 한다. 글자 간격을 줄이거나 늘려서', 정돈에도 같은 규칙 — 답 '1').
-        자간을 -18~+5%로 바꿔 보며 끝 줄을 뺀 줄 가운데 가장 덜 찬 줄이 97%(PULL)에 닿는 값 가운데 가장 덜 바꾸는 값, 못 닿으면 가장 많이 차는 값.
-        줄 수는 늘리지 않고, 끝 줄에 외톨이 낱말이 새로 생기는 값은 뺀다. 인용 글이라 줄 바꿈 넣기·빈칸 당기기·끝 줄 내리기는 걸지 않는다
-        (sparse_lines·short_lines·connector_lines·fill_broken에서 뺌). 낱말 사이가 조금 벌어지는 줄도 양쪽 정렬 그대로(사용자 2026-11-10 '이대로 두기')."""
+        """제목 걸친 상자(조문 발췌 등) 안 인용 글은 양쪽 정렬로 두고 문단 통째 자간만 좁혀 줄마다 끝선까지 고르게 — 작성 모드 fit_quotes와 같은 셈
+        (사용자 2026-11-10 '조문 상자 안의 끝도 양끝이 맞아야 한다', 정돈에도 같은 규칙 — 답 '1'). 자간을 -18~0%로 바꿔 보며 끝 줄을 뺀 줄
+        가운데 가장 덜 찬 줄이 97%(PULL)에 닿는 값 가운데 가장 덜 바꾸는 값, 못 닿으면 가장 많이 차는 값. 줄 수는 늘리지 않고, 끝 줄에 외톨이
+        낱말이 새로 생기는 값은 뺀다. 인용 글이라 빈칸 당기기·끝 줄 올리기는 걸지 않는다(sparse_lines·short_lines·fill_broken에서 뺌).
+        낱말 사이가 조금 벌어지는 줄도 양쪽 정렬 그대로(사용자 2026-11-10 '이대로 두기')."""
         aligned, spaced = getattr(self, "_quote_aligned", 0), []
         for tc, w in self._quote_cells():
             for p in cell_paras(tc):
@@ -880,13 +828,9 @@ class Tidier:
                     continue
                 n0, was = len(lines), self._quote_orphan(chs, lines)
                 cur = self._content_spacing(p)
-                head = self.head_len(text)
-                q = copy.deepcopy(p)  # '② '·'1. '까지 한 조각인 조문은 머리를 떼야 자간이 바뀜 — 사본으로 재고, 바꿀 때만 원본을 뗌
-                if head and not self._split_at(q, head):
-                    continue
                 scored = []
-                for d in range(FIT_FLOOR - cur, WIDEN_MAX - cur + 1):
-                    c2, l2 = self.lay.para_lines(q, w, delta=d, shrink=SLACK)
+                for d in range(FIT_FLOOR - cur, max(0, -cur) + 1):
+                    c2, l2 = self.lay.para_lines(p, w, delta=d, shrink=SLACK)
                     if not l2 or len(l2) > n0 or (self._quote_orphan(c2, l2) and not was):
                         continue
                     scored.append((self._quote_score(c2, l2), d))
@@ -896,18 +840,14 @@ class Tidier:
                 d = min((d for s, d in scored if s >= min(top, PULL) - 0.005), key=lambda v: (abs(v), v))
                 if not d:
                     continue
-                state = self._runs_state(p)
-                if head and not self._split_at(p, head):
-                    continue
-                old = self._set_delta(self._content_runs(p, head, len(para_text(p))), d)
+                old = self._set_delta(p, d)
                 if not old or len(self.lay.para_lines(p, w)[1]) > n0:
                     self._undo(old)
-                    self._restore_runs(p, state)
                     continue
-                spaced.append(d)
-                self.mark(p, f"조문 상자 글 자간 {d:+d}%로 줄마다 끝선까지 고르게")
+                spaced.append(self._content_spacing(p))
+                self.mark(p, f"조문 상자 글 문단 자간 {d:+d}%p로 줄마다 끝선까지 고르게")
         if aligned or spaced:
-            span = f"자간을 바꿔({pct_range(spaced) if min(spaced) * max(spaced) >= 0 else f'{min(spaced):+d}~{max(spaced):+d}%'}) " if spaced else ""
+            span = f"문단 자간을 바꿔({pct_range(spaced)}) " if spaced else ""
             self.notes.append(f"제목 걸친 상자(조문 발췌 등) 안 글을 양쪽 정렬로 두고({aligned}문단 바꿈) {span}줄마다 끝선까지 고르게 채웠습니다"
                               f"{f'({len(spaced)}문단)' if spaced else ''} — 인용 글·줄 바꿈은 그대로.")
 
@@ -938,10 +878,6 @@ class Tidier:
         c = cells["done"] + cells["indent"]
         if c:
             self.notes.append(f"표 칸 안 {'' if self.hang_at else '두 줄 이상인 '}항목 {c}개의 둘째 줄을 {spot if self.hang_at else '머리 기호 뒤'} 첫 글자에 맞췄습니다.")
-        f = got["fw"] + cells["fw"]
-        if f:
-            self.notes.append(f"양쪽 정렬 문단 {f}개는 머리 기호 뒤 보통 빈칸을 고정폭 빈칸으로 바꿨습니다(줄마다 늘어나 첫 줄 글 시작이 밀리지 않게 — "
-                              "내어쓰기가 이미 맞던 문단은 내어쓰기 그대로).")
         skip = [p for p in self._hang_skip if self._hang_skip[p]]
         if skip:
             self.notes.append(f"둘째 줄을 맞추지 못한 문단 {len(skip)}개 — 자리와 까닭: "
@@ -966,28 +902,21 @@ class Tidier:
 
     def labels(self):
         """두세 글자 괄호 이름표 '(대 상)'·'(사 업 비)'는 네 글자 폭으로, 작대기 줄의 두 글자 항목명 '- 교체 : …'은 세 글자 폭으로
-        고정폭 빈칸을 고르게 넣어 맞춘다(style-guide 1절 '이름표 폭 맞추기' — 작성 모드와 같은 규칙). 보이는 글자는 그대로
-        (이름표 안 빈칸 수만). 네 글자 넘는 이름표·네 글자 이름표는 그대로(붙여 쓰기는 글을 바꾸므로 하지 않음)."""
-        self._label_n0, self._widened, self._head_changed, self._fit_note, self._box_group = {}, {}, {}, {}, {}
+        보통 빈칸을 고르게 넣어 맞춘다(style-guide 1절 '이름표 폭 맞추기' — 작성 모드와 같은 규칙). 보이는 글자는 그대로
+        (이름표 안 빈칸 수만). 네 글자 넘는 이름표·네 글자 이름표는 그대로(붙여 쓰기는 글을 바꾸므로 하지 않음). 이미 그 폭인 이름표는
+        어떤 빈칸으로 띄웠든 그대로."""
+        self._label_n0, self._widened = {}, {}
         self._label_slack = {}
-        group = 0
         for paras, body_w, scope in self.blocks():
-            group += scope != "본문"  # 표 칸은 칸마다 새 묶음
             for p in paras:
+                if self.narr:
+                    continue  # 서술식 문서(의뢰서·예상질의)는 작성 때처럼 이름표 폭을 맞추지 않음
                 if para_tables(p) or para_pics(p):
                     continue
                 text = para_text(p)
-                if self.level(text) == 1:
-                    group += 1
-                    continue
                 pre, mark, _ = self.split(text)
-                if not mark or self._no_hang(text):
+                if not mark or self.level(text) == 1 or self._no_hang(text):
                     continue
-                self._box_group[p] = group
-                self._label_n0[p] = (len(self.lay.para_lines(p, body_w)[1]), body_w)
-                self._label_slack[p] = (len(self.lay.para_lines(p, body_w, shrink=SLACK)[1]), sum(c[1] for c in self.lay.chars(p)))
-                if self.narr:
-                    continue  # 서술식 문서(의뢰서·예상질의)는 작성 때처럼 이름표 폭을 맞추지 않음
                 body = text[len(pre):]
                 m = LABEL_RE.match(body)
                 want = 4
@@ -1001,182 +930,43 @@ class Tidier:
                 letters = re.sub(r"[ ⎵⍽]", "", core)
                 if not (2 <= len(letters) < want) or not all("가" <= c <= "힣" for c in letters):
                     continue
-                fw = int(round((want - len(letters)) / FW_EM))  # 한글 한 글자 = 고정폭 빈칸 4개
-                gaps = len(letters) - 1
-                new_core = "".join(c + FW * (fw // gaps + (1 if i < fw % gaps else 0)) for i, c in enumerate(letters[:-1])) + letters[-1]
-                if new_core == core:
+                need = want - len(letters)  # 모자란 글자 수 — 한글 한 글자 = 보통 빈칸 2개 = 고정폭 빈칸 4개
+                if abs(sum({"⎵": 0.25}.get(c, 0.5) for c in core if c in " ⎵⍽") - need) < 0.05:
                     continue
+                gaps = len(letters) - 1
+                sp = need * 2
+                new_core = "".join(c + " " * (sp // gaps + (1 if i < sp % gaps else 0)) for i, c in enumerate(letters[:-1])) + letters[-1]
                 k = len(pre) + m.start("core")
+                self._label_n0[p] = (len(self.lay.para_lines(p, body_w)[1]), body_w)
+                self._label_slack[p] = (len(self.lay.para_lines(p, body_w, shrink=SLACK)[1]), sum(c[1] for c in self.lay.chars(p)))
                 if self._replace_span(p, k, k + len(core), new_core):
                     self._widened[p] = (k, core, new_core, want)
-        self.head_spacing()
-        reverted, shrunk = self._fit_heads()
-        n = 0
+        self._fit_heads()
         for p, (_, core, _, want) in self._widened.items():
             self.mark(p, f"이름표 ‘{core.replace('⎵', ' ')}’ 폭을 {want}글자로")
-            n += 1
-        heads = 0
-        for p, (was, mode, _) in self._head_changed.items():
-            self.mark(p, f"머리 기호·이름표 자간을 같은 수준과 같게({was:+d} → {mode:+d}%)")
-            heads += 1
-        for p, notes in self._fit_note.items():
-            for t in notes:
-                self.mark(p, t)
-        if n:
-            self.notes.append(f"두세 글자 이름표 {n}개를 네 글자 폭(작대기 항목명은 세 글자 폭)으로 맞췄습니다(고정폭 빈칸 — 글자 그대로).")
-        if heads:
-            self.notes.append(f"머리 기호·이름표 자간이 문단마다 다르던 {heads}곳을 같은 수준에서 가장 많이 쓴 값으로 맞췄습니다(내용 시작점이 위아래로 같게).")
-        if shrunk:
-            self.notes.append(f"이름표를 맞추면 줄이 늘고 내용 자간으로도 못 지키던 곳은 같은 □ 아래 같은 꼴 이름표 {shrunk}개의 자간을 함께 줄여 "
-                              "괄호·쌍점이 위아래 한 줄로 선 채 줄 수를 지켰습니다.")
-        if reverted:
-            self.notes.append(f"이름표를 맞추면 줄이 하나 늘어나고 이름표를 함께 줄여도(-18%까지) 못 지키는 문단 {reverted}개"
-                              f"(예: ‘{self._reverted_names[0]}…’)는 이름표·머리 자간을 원래대로 두었습니다(그 줄만 머리 자리가 다름 — "
-                              "낱말을 줄이면 맞출 수 있음).")
-
-    def _label_key(self, p):
-        """이름표를 함께 줄일 묶음: 같은 □ 아래·같은 수준·같은 꼴(괄호 이름표 / 쌍점 항목명)."""
-        text = para_text(p)
-        pre, _, t = self.split(text)
-        kind = "괄호" if LABEL_RE.match(t[len(pre):]) else ("쌍점" if label_colon(t) else "")
-        return (self._box_group.get(p), self.level(text), kind)
-
-    def _label_sp(self, p):
-        """이름표 첫 글자(머리 기호 뒤)의 자간(%)."""
-        text = para_text(p)
-        k, pos = len(self.split(text)[0]), 0
-        for r in para_runs(p):
-            t = run_text(r)
-            if pos <= k < pos + len(t):
-                return self.styles.char.get(r.get("charPrIDRef"), {}).get("spacing", 0)
-            pos += len(t)
-        return None
-
-    def _label_runs(self, p):
-        """머리 기호 뒤부터 내용 앞까지(이름표·쌍점과 그 뒤 빈칸)의 글 조각 — 머리 기호와 그 앞 빈칸은 빼서 '-'가 ○ 이름표 '('
-        아래 자리를 지키게."""
-        text = para_text(p)
-        lo, hi = len(self.split(text)[0]), self.head_len(text)
-        if hi <= lo or not self._split_at(p, lo) or not self._split_at(p, hi):
-            return []
-        return self._content_runs(p, lo, hi)
+        if self._widened:
+            self.notes.append(f"두세 글자 이름표 {len(self._widened)}개를 네 글자 폭(작대기 항목명은 세 글자 폭)으로 맞췄습니다(띄어쓰기로 — 글자 그대로).")
+        if self._reverted_names:
+            self.notes.append(f"이름표를 맞추면 줄이 하나 늘어나고 문단 자간을 줄여도(-18%까지) 못 지키는 문단 {len(self._reverted_names)}개"
+                              f"(예: ‘{self._reverted_names[0]}…’)는 이름표를 원래대로 두었습니다(낱말을 줄이면 맞출 수 있음).")
 
     def _fit_heads(self):
-        """이름표를 넓히고 머리 자간을 맞춘 뒤 줄이 는 문단을 맞춘다 — 사용자 원칙(2026-11-08): '네 글자까지는 : 는 위아래가 직선
-        정렬, ( )도 위아래가 직선 정렬. 그러므로 뒤에 글자의 자간만 줄이는 거죠. 그런데 제목들의 자간을 줄여야 되는 경우는 처음에
-        언급한 규칙을 지키며 함께 줄였다 늘였다 함.' ① 내용 글자 자간을 -18%까지 ② 그래도 늘면 같은 □ 아래 같은 수준·같은 꼴
-        이름표의 자간을 함께 1%씩(-18%까지) — 괄호·쌍점이 위아래 한 줄로 선 채 ③ 그래도 안 되면 그 문단만 이름표·머리 자간을
-        되돌림. 돌려주는 것: (되돌린 문단 수, 함께 줄인 이름표 수)."""
-        stuck = []
-        for p, (n0, w) in self._label_n0.items():
+        """이름표를 넓혀 줄이 는 문단은 문단 통째 자간을 -18%까지 줄여 줄 수를 지키고, 그래도 늘면 그 문단만 이름표를 되돌린다."""
+        self._reverted_names = []
+        for p in list(self._widened):
+            n0, w = self._label_n0[p]
             now = len(self.lay.para_lines(p, w, shrink=SLACK)[1])
             # 처음부터 끝선에 걸쳐 조금 좁힌 폭으로만 넘치던 문단은, 글 폭이 그대로면 이름표 때문이 아님 — 건드리지 않음(안 그러면 정돈할 때마다 자간이 줆, 검토)
             slack0, wide0 = self._label_slack[p]
             if now <= n0 or (now <= slack0 and sum(c[1] for c in self.lay.chars(p)) <= wide0 and len(self.lay.para_lines(p, w)[1]) <= n0):
                 continue
             got = self._keep_lines(p, w, n0)
-            if got is None:
-                stuck.append(p)
-            else:
-                self._fit_note.setdefault(p, []).append(f"줄이 늘지 않게 내용 자간 {got[0]:+d}%")
-        self._reverted_names = []
-        if not stuck:
-            return 0, 0
-        sp = lambda r: self.styles.char.get(r.get("charPrIDRef"), {}).get("spacing", 0)  # noqa: E731
-        keys = {p: self._label_key(p) for p in self._label_n0}
-        reverted = shrunk = 0
-        for key in dict.fromkeys(keys[p] for p in stuck):
-            mine = [p for p in stuck if keys[p] == key]
-            members = [p for p in self._label_n0 if keys[p] == key and key[2]]
-            runs = {p: self._label_runs(p) for p in members}
-            ok_s = None
-            orig = {r: r.get("charPrIDRef") for p in members for r in runs[p]}
-            content_old = []
-            if key[2] and all(runs.get(p) for p in mine):
-                base = sp(runs[mine[0]][0])
-                for s in range(base - 1, FIT_FLOOR - 1, -1):
-                    for r, cid in orig.items():
-                        r.set("charPrIDRef", self.hedit.char_spacing(cid, s))
-                    fit = True
-                    for p in mine:
-                        n0, w = self._label_n0[p]
-                        if len(self.lay.para_lines(p, w, shrink=SLACK)[1]) <= n0:
-                            continue
-                        got = self._keep_lines(p, w, n0)
-                        if got is None:
-                            fit = False
-                            break
-                        content_old += got[1]
-                    if fit:
-                        ok_s = s
-                        break
-            if ok_s is not None:
-                for p in members:
-                    self._fit_note.setdefault(p, []).append(f"이름표 자간을 같은 묶음과 함께 {ok_s:+d}%로(괄호·쌍점 맞춤 그대로)")
-                shrunk += len(members)
+            if got is not None:
+                self.mark(p, f"줄이 늘지 않게 문단 자간 {got[0]:+d}%")
                 continue
-            for r, cid in orig.items():
-                r.set("charPrIDRef", cid)
-            self._undo(content_old)
-            for p in mine:
-                if p in self._widened:
-                    k, core, new_core, _ = self._widened.pop(p)
-                    self._replace_span(p, k, k + len(new_core), core)
-                if p in self._head_changed:
-                    was, mode, _ = self._head_changed.pop(p)
-                    # 이름표 조각을 나눈 뒤라 되돌릴 목록 대신 머리 조각을 다시 찾아 원래 자간으로
-                    for r in self._content_runs(p, 0, self.head_len(para_text(p))):
-                        if sp(r) == mode:
-                            r.set("charPrIDRef", self.hedit.char_spacing(r.get("charPrIDRef"), was))
-                reverted += 1
-                self._reverted_names.append(self.name(p))
-        return reverted, shrunk
-
-    def head_spacing(self):
-        """머리 기호·이름표(문단 첫머리) 글자의 자간을 같은 수준(○끼리, -끼리 …)에서 가장 많이 쓴 값 하나로 — 머리 자간이 문단마다
-        다르면(전임자 문서에서 문단마다 -4%·-16% …) 이름표를 네 글자 폭으로 맞춰도 내용 시작점이 갈린다(실험: 31.6mm·36.1mm,
-        사용자 '사업개요부분은 여전히 이상하군요'). 사용자 원칙 '머리 기호·괄호 이름표 조각에는 자간 조정을 하지 않는다'.
-        이 스킬로 만든 문서는 --all에서도 하지 않는다 — 작성 모드가 줄 맞춤으로 정한 머리 자간(-2% 등)을 풀던 것(받은 요청 2026-11-22 12번)."""
-        if self.made_all:
-            return
-        heads = {}
-        for paras, body_w, scope in self.blocks():
-            for p in paras:
-                if para_tables(p) or para_pics(p):
-                    continue
-                text = para_text(p)
-                lv = self.level(text)
-                k = self.head_len(text)
-                if lv not in (2, 3, 4) or not k or k >= len(text) or self._no_hang(text) or not self._split_at(p, k):
-                    continue
-                runs = self._content_runs(p, 0, k)
-                if runs:
-                    heads.setdefault((scope, lv), []).append((p, runs, body_w))
-        sp = lambda r: self.styles.char.get(r.get("charPrIDRef"), {}).get("spacing", 0)  # noqa: E731
-        # 같은 □ 아래 같은 수준·같은 꼴 이름표가 둘 넘게 모두 같은 자간이면(이름표를 함께 줄인 묶음 — _fit_heads) 그 묶음 값으로 봄:
-        # 수준 전체 값으로 되돌리면 두 번째 정돈이 다시 줄이며 '바뀜'을 냄
-        lab = {}
-        for p in self._box_group:
-            key = self._label_key(p)
-            if key[2]:
-                lab.setdefault(key, []).append(self._label_sp(p))
-        same = {k for k, v in lab.items() if len(v) >= 2 and len(set(v)) == 1}
-        for lv, items in heads.items():
-            mode = Counter(sp(rs[0]) for _, rs, _ in items).most_common(1)[0][0]
-            for p, runs, w in items:
-                # 일부러 크게 좁힌 조각(낫표 당기기 -36·-50% 등, -30% 밑)은 그대로 — 그 밖에서 값이 다른 조각만 맞춤
-                todo = [r for r in runs if -30 <= sp(r) <= 10 and sp(r) != mode]
-                if p in self._box_group and self._label_key(p) in same:
-                    lo = len(self.split(para_text(p))[0])
-                    keep = set(self._content_runs(p, lo, self.head_len(para_text(p))))
-                    todo = [r for r in todo if r not in keep]
-                if not todo:
-                    continue
-                was = sp(todo[0])
-                old = [(r, r.get("charPrIDRef")) for r in todo]
-                for r in todo:
-                    r.set("charPrIDRef", self.hedit.char_spacing(r.get("charPrIDRef"), mode))
-                self._head_changed[p] = (was, mode, old)  # 줄이 늘면 _fit_heads가 맞추거나 되돌림, 알림은 labels()가
+            k, core, new_core, _ = self._widened.pop(p)
+            self._replace_span(p, k, k + len(new_core), core)
+            self._reverted_names.append(self.name(p))
 
     def _is_number(self, text):
         """번호 머리 기호 줄(1) 가. (1) ① 등)인가 — 작대기·가운데점 같은 기호 줄과 가름."""
@@ -1216,9 +1006,9 @@ class Tidier:
             e += 1
         return e if e < len(chs) and chs[e][0] == "\n" else None
 
-    def _too_loose(self, p, w, delta=0):
-        """양쪽 맞춤이면 윗줄 낱말 사이가 크게 벌어지는가(자간 delta를 더해 본 값으로) — 다음 낱말이 길어 넘어간 줄."""
-        chs, lines = self.lay.para_lines(p, w, delta=delta, floor=-30)
+    def _too_loose(self, p, w):
+        """양쪽 맞춤이면 윗줄 낱말 사이가 크게 벌어지는가 — 다음 낱말이 길어 넘어간 줄."""
+        chs, lines = self.lay.para_lines(p, w)
         for s, e, used, avail in lines[:-1]:
             if self._ends_break(chs, e) is not None:
                 continue  # 줄 바꿈 앞 줄은 한글이 벌리지 않음
@@ -1234,26 +1024,6 @@ class Tidier:
             cells.add(tc)
         if cells:
             self.notes.append(f"표 칸 {len(cells)}개의 보고서 글을 양쪽 맞춤으로 바꿨습니다(왼쪽 맞춤이면 윗줄이 끝선에 닿지 않음).")
-
-    def fill_ends(self):
-        """끝선에 조금 못 미친 한 줄·끝 줄을 자간으로 끝선에(fill_last_line, 작성 모드와 같음). □ 제목·줄 바꿈·탭 문단, 칸의 머리 기호 없는 글은 그대로(로마자 번호 줄은 채움)."""
-        got = []
-        for paras, w, scope in self.blocks():
-            for p in paras:
-                text = para_text(p)
-                if para_tables(p) or para_pics(p) or not text.strip() or "\n" in text or "\t" in text:
-                    continue
-                lv = self.level(text)
-                if (lv == 1 and not self._is_number(text)) or (scope != "본문" and not lv and p not in self._quote_ps):
-                    continue  # 칸의 머리 기호 없는 글은 그대로 — 조문 상자 인용 글은 끝 줄도 끝선에(작성 모드와 같게)
-                if self.styles.para.get(p.get("paraPrIDRef"), {}).get("align") not in ("JUSTIFY", "DISTRIBUTE", None) or not self.fonts_ok(p):
-                    continue
-                res = fill_last_line(self.lay, self.styles, self.hedit, p, w, self.head_len(text), self._split_at)
-                if res:
-                    got.append(res[0])
-                    self.mark(p, f"끝선까지 자간 +{res[0]}%(채움 {res[1]:.0%} → {res[2]:.0%})")
-        if got:
-            self.notes.append(f"끝선에 조금 못 미치던 한 줄·끝 줄 {len(got)}개는 자간을 늘려({pct_range(got, plus=True)}) 끝선에 맞췄습니다.")
 
     def cell_indent(self):
         """표 칸 보고서 글(□ 제목과 ○ 줄 둘 이상)에서 ○가 □와 같은 자리에서 시작하면 수준이 보이지 않는다(사용자 양식 시험 2026-11-09 '둘 다
@@ -1435,9 +1205,9 @@ class Tidier:
         return all(len(a) == len(b) and all(y >= x - 1 for x, y in zip(a[:-1], b[:-1])) for a, b in zip(before, after))
 
     def cell_gaps(self):
-        """표 칸 안 보고서 글(○ 줄 둘 이상인 칸)의 단락 사이 — ○ 위 간격과, 칸 가운데 □ 제목 위 간격(○의 두 배 — □가 앞 줄과 ○보다
-        붙어 보이지 않게, 빈 줄은 문단이 늘어 넣지 않음). 칸의 첫 줄과 빈 줄 바로 뒤는 띄우지 않고, 값은 칸에서 많이 쓴 값(없으면 글자
-        크기의 0.4배까지 4·3·2pt 차례). 양식의 칸 높이를 지키려고 칸 높이 안에 들어가는 값(위아래 여유로 글자 한 개 높이를 남김)을 먼저
+        """표 칸 안 보고서 글(○ 줄 둘 이상인 칸)의 단락 사이 — 그 칸이 이미 ○를 문단 위 간격으로 띄웠을 때만(○의 절반 넘게) 빠진 ○를 많이 쓴
+        값으로, 위 간격이 있는 칸 가운데 □ 제목은 ○의 두 배로 맞춘다. 쓰지 않은 칸에는 새로 넣지 않음(v2.18). 칸의 첫 줄과 빈 줄 바로 뒤는
+        띄우지 않음. 양식의 칸 높이를 지키려고 칸 높이 안에 들어가는 값(위아래 여유로 글자 한 개 높이를 남김)을 먼저
         고르고, 없을 때만 줄이 다음 쪽으로 밀리지 않는 만큼 칸을 키운다. 체크 칸 □만 있는 칸(○ 없음)은 건드리지 않음."""
         fit, grew, stuck = [], 0, 0
         for sec in self.secs:
@@ -1456,7 +1226,7 @@ class Tidier:
                         grew += res[1]
         if fit:
             vals = "·".join(f"{g / 100:g}" for g in sorted(set(fit), reverse=True))
-            self.notes.append(f"표 칸 안 보고서 글 {len(fit)}칸의 ○ 위 간격을 {vals}pt로, 칸 가운데 □ 위 간격을 그 두 배로 맞췄습니다"
+            self.notes.append(f"표 칸 안 보고서 글 {len(fit)}칸의 ○ 위 간격을 그 칸이 쓰던 {vals}pt로 맞췄습니다"
                               + (f"(칸 높이는 그대로, {grew}칸만 쪽 수가 늘지 않는 만큼 키움)." if grew else "(칸 높이는 그대로)."))
         if stuck:
             self.notes.append(f"표 칸 {stuck}개는 ○ 위 간격을 넣으면 표 줄이 다음 쪽으로 밀리거나 쪽이 늘어 넣지 않았습니다.")
@@ -1898,7 +1668,8 @@ class Tidier:
 
     def table_text_gaps(self):
         """칸 안 표 바로 밑 ○·- 글 줄의 위 간격(사용자 2026-11-11 '표와 동그라미의 간격이 지나치게 좁은'): 칸 안 표는 글자처럼 취급되어 표 뒤 간격은
-        다음 문단의 위 간격이 맡는다 — 그 줄 위 간격이 칸의 ○ 간격(없으면 4pt, 글자 크기의 0.4배까지)보다 작으면 그 값으로. ※·* 설명·단위 줄은 그대로."""
+        다음 문단의 위 간격이 맡는다 — 칸의 ○들이 위 간격을 쓰고 있고 그 줄 위 간격이 그보다 작으면 그 값으로. 쓰지 않은 칸은 그대로(v2.18).
+        ※·* 설명·단위 줄은 그대로."""
         done = 0
         for sec in self.secs:
             for tbl in sec.iter(T("hp:tbl")):
@@ -1907,13 +1678,14 @@ class Tidier:
                     gaps = [self.styles.para.get(q.get("paraPrIDRef"), {}).get("prev", 0) for q in ps
                             if marker_level(para_text(q)) == 2 and not para_tables(q)]
                     gaps = [g for g in gaps if g >= CELL_GAP_MIN]
+                    if not gaps:
+                        continue
                     for k in range(1, len(ps)):
                         p = ps[k]
                         text = para_text(p).replace("⎵", " ").strip()
                         if not para_tables(ps[k - 1]) or para_tables(p) or not text or text.startswith(("※", "*", "■")) or UNIT_RE.match(text):
                             continue
-                        size = (self._para_size(p) or 10) * 100
-                        want = Counter(gaps).most_common(1)[0][0] if gaps else min(400, int(size * CELL_GAP_EM))
+                        want = Counter(gaps).most_common(1)[0][0]
                         pid = p.get("paraPrIDRef")
                         if self.styles.para.get(pid, {}).get("prev", 0) < want - 1:
                             p.set("paraPrIDRef", self.hedit.para_margin(pid, "prev", want))
@@ -1958,14 +1730,14 @@ class Tidier:
         apart = lambda k: k != filled[0] and texts[k - 1].strip()  # 칸 첫 줄·빈 줄 뒤는 띄우지 않음  # noqa: E731
         o_todo = [k for k in os_ if apart(k)]
         box_todo = [k for i, k in enumerate(filled[:-1]) if marker_level(texts[k]) == 1 and apart(k)
-                    and filled[i + 1] in os_]
+                    and filled[i + 1] in os_ and prev(paras[k]) >= CELL_GAP_MIN]
         cur = [v for v in (prev(paras[k]) for k in o_todo) if v >= CELL_GAP_MIN]
+        if not cur or 2 * len(cur) < len(o_todo):
+            return None  # ○를 문단 위 간격으로 띄우지 않은 칸 — 새로 넣지 않음(v2.18)
         size = max(self.styles.char.get(r.get("charPrIDRef"), {}).get("size", 10) for k in os_ for r in para_runs(paras[k]))
         cap = size * 100 * CELL_GAP_EM
-        tries = [g for g in (600, 400, 300, 200) if g <= cap] or [200]
-        if cur:
-            target = Counter(cur).most_common(1)[0][0]
-            tries = [target] + [g for g in tries if g < target]
+        target = Counter(cur).most_common(1)[0][0]
+        tries = [target] + [g for g in (600, 400, 300, 200) if g <= cap and g < target]
         if self.gap_cap is not None:
             tries = [g for g in tries if g <= self.gap_cap]
             if not tries:
@@ -2089,7 +1861,8 @@ class Tidier:
                     old.append((r, cid))
                     r.set("charPrIDRef", self.hedit.char_size(cid, want - a))
         if todo and self.pages() > self.pages0:
-            self._undo(old)
+            for r, cid in old:
+                r.set("charPrIDRef", cid)
             left += todo
             todo = []
         for p, a, want in todo:
@@ -2216,21 +1989,14 @@ class Tidier:
                 r.extend(ts)
 
     def _keep_lines(self, p, w, n0):
-        """머리(이름표)를 넓혀 줄이 n0보다 늘었을 때 내용 글자 자간을 1%씩 줄여(-18%까지) 줄 수를 n0로 지킨다(어림 오차 대비 폭을
-        조금 줄여 봄). 지키면 (쓴 값, 되돌릴 목록), 못 지키면 None(바꾼 것 없음 — 나눈 조각도 되돌림)."""
-        text = para_text(p)
-        head = self.head_len(text)
-        state = self._runs_state(p)
-        if head and not self._split_at(p, head):
-            return None
-        content = self._content_runs(p, head, len(text))
+        """이름표·들임으로 줄이 n0보다 늘었을 때 문단 통째 자간을 1%씩 줄여(-18%까지) 줄 수를 n0로 지킨다(어림 오차 대비 폭을 조금 줄여 봄).
+        지키면 (쓴 값, 되돌릴 목록), 못 지키면 None(바꾼 것 없음)."""
         for d in range(-1, FIT_FLOOR - 1, -1):
             if len(self.lay.para_lines(p, w, delta=d, shrink=SLACK)[1]) <= n0:
-                old = self._set_delta(content, d)
+                old = self._set_delta(p, d)
                 if old and len(self.lay.para_lines(p, w, shrink=SLACK)[1]) <= n0:
                     return d, old
-                self._undo(old)  # -18%에 걸린 조각이 있어 실제로는 덜 줄었음 — 더 줄여 봄
-        self._restore_runs(p, state)
+                self._undo(old)  # 하한에 걸린 조각이 있어 실제로는 덜 줄었음 — 더 줄여 봄
         return None
 
     def _replace_span(self, p, a, b, new):
@@ -2251,65 +2017,47 @@ class Tidier:
         """끝 줄을 빼고 limit보다 덜 찬 줄이 있는가(줄 바꿈으로 끝나는 줄은 한글이 벌리지 않으므로 뺌)."""
         return any(a and u / a < limit and self._ends_break(chs, e) is None for _, e, u, a in lines[:-1])
 
-    def _pull_sparse(self, p, w, head, mark=True, report=False):
-        """다음 낱말이 넘어가 빈칸이 벌어질 줄(97% 미만)이 있으면 ① 자간을 줄여(-18%까지) 그 낱말을 당기고, ② 안 되면 줄 나눔은
-        그대로 두고 자간을 조금 늘려(+5%p까지) 덜 벌어지게. 끝 줄이 두세 글자로 짧아지는 당김은 쓰지 않음. 벌어진 줄이 남지 않으면 True."""
+    def _pull_sparse(self, p, w, mark=True, report=False):
+        """다음 낱말이 넘어가 빈칸이 벌어질 줄(97% 미만)이 있으면 문단 통째 자간을 줄여(-18%까지) 그 낱말을 당긴다. 끝 줄이 두세 글자로
+        짧아지는 당김은 쓰지 않음. 당길 수 없으면 그대로 두고 False(자간을 늘리지 않음 — v2.18), 칸 보고글이 크게 벌어지면 'left'."""
         chs, lines = self.lay.para_lines(p, w)
         if len(lines) < 2 or not self._sparse(chs, lines, PULL):
             return True
-        if head and not self._split_at(p, head):
-            return False
-        text = para_text(p)
-        content = self._content_runs(p, head, len(text))
         short0 = self._tail_len(chs, lines[-1]) <= SHORT_LAST
         for d in range(-1, FIT_FLOOR - 1, -1):
             c2, l2 = self.lay.para_lines(p, w, delta=d, shrink=SLACK)
             if (len(l2) <= len(lines) and not self._sparse(c2, l2, PULL)
                     and (short0 or self._tail_len(c2, l2[-1]) > SHORT_LAST)):
-                old = self._set_delta(content, d)
+                old = self._set_delta(p, d)
                 c3, l3 = self.lay.para_lines(p, w)
-                if not self._sparse(c3, l3, PULL):
+                if old and not self._sparse(c3, l3, PULL):
                     if mark:
-                        self.mark(p, f"빈칸이 벌어지던 줄 — 자간 {d:+d}%로 다음 낱말을 당김")
+                        self.mark(p, f"빈칸이 벌어지던 줄 — 문단 자간 {d:+d}%로 다음 낱말을 당김")
                     return True
                 self._undo(old)
                 break
-        wide = self._sparse(chs, lines, SPARSE)
-        starts = [x[0] for x in lines]
-        best = 0
-        # 실제 값 +5%까지 한 번에 — +5%p씩 늘리면 정돈할 때마다 또 늘어남(-10 → -5 → 0 → +5, 검토. fill_broken과 같음)
-        low = min([v for v in (self.styles.char.get(r.get("charPrIDRef"), {}).get("spacing", 0) for r in content) if v >= -30] + [0])
-        for d in range(1, (WIDEN_MAX - low if wide else 0) + 1):
-            _, l2 = self.lay.para_lines(p, w, delta=d, shrink=SLACK, floor=-30)  # 늘릴 때 그대로 두는 조각은 -30% 밑(_shift) — 어림도 같게
-            if [x[0] for x in l2] != starts:
-                break
-            best = d
-        if report and self._too_loose(p, w, best):
-            return "left"  # 칸 보고글: 늘려도 낱말 사이가 크게 벌어짐 — 자간을 늘리지 않고 왼쪽 맞춤으로
-        if not wide:
-            return False
-        if best and mark and self._set_delta(content, best):  # 이미 늘린 문단은 바뀌는 것이 없음
-            self.mark(p, f"빈칸이 벌어지던 줄 — 당길 수 없어 자간을 +{best}%p 늘려 덜 벌어지게")
-        return False
+        return "left" if report and self._too_loose(p, w) else False  # 칸 보고글: 낱말 사이가 크게 벌어지면 왼쪽 맞춤으로
 
     def sparse_lines(self):
         n_ok = n_left = n_plain = 0
         left = []  # 남은 벌어진 줄 — 고칠 낱말·모자란 폭·줄일 거리(받은 요청 2026-11-22 9번)
-        for paras, body_w, _ in self.blocks():
+        for paras, body_w, scope in self.blocks():
             for p in paras:
                 text = para_text(p)
                 if para_tables(p) or para_pics(p) or re.search(r"\n[ ⎵⍽　]+", text) or "\t" in text or not text.strip():
                     continue
                 if p in self._quote_ps:
                     continue  # 조문 상자 인용 글은 quote_fit이 자간으로만
-                if self.styles.para.get(p.get("paraPrIDRef"), {}).get("align") not in ("JUSTIFY", "DISTRIBUTE", None):
+                # 이 스킬이 왼쪽 정렬로 둔 본문 줄(build_rules.body_left)은 양쪽 정렬 줄처럼 다음 낱말을 당겨 오른쪽 끝을 맞춤(--all로 다시 맞출 때)
+                flush = bool(self.made_all and scope == "본문" and marker_level(text)) and self.styles.para.get(p.get("paraPrIDRef"), {}).get("align") == "LEFT"
+                if self.styles.para.get(p.get("paraPrIDRef"), {}).get("align") not in ("JUSTIFY", "DISTRIBUTE", None) and not flush:
                     continue
                 if not self.fonts_ok(p):
                     continue
                 chs, lines = self.lay.para_lines(p, body_w)
                 if len(lines) < 2 or not self._sparse(chs, lines, PULL):
                     continue
-                got = self._pull_sparse(p, body_w, self.head_len(text), report=p in self._report)
+                got = self._pull_sparse(p, body_w, report=p in self._report)
                 if got == "left":
                     p.set("paraPrIDRef", self.hedit.para_align(p.get("paraPrIDRef"), "LEFT"))
                     if self._justified.pop(p, None) is None:  # 원래 양쪽 맞춤이던 문단만 바뀐 곳에(원래 왼쪽이면 그대로인 것)
@@ -2317,7 +2065,7 @@ class Tidier:
                         n_plain += 1
                 elif got:
                     n_ok += 1
-                else:
+                elif not flush or self._sparse(*self.lay.para_lines(p, body_w), LOOSE):  # 왼쪽 정렬 줄은 빈칸이 벌어지지 않음 — 크게 빈 줄만
                     n_left += 1
                     chs, lines = self.lay.para_lines(p, body_w)
                     k = next((k for k, (_, e, u, a) in enumerate(lines[:-1]) if a and u / a < PULL and self._ends_break(chs, e) is None), None)
@@ -2329,86 +2077,28 @@ class Tidier:
         if n_plain:
             self.notes.append(f"표 칸 보고서 글 {n_plain}개는 다음 낱말이 길어 낱말 사이가 크게 벌어져 왼쪽 맞춤으로 바꿨습니다.")
         if n_ok:
-            self.notes.append(f"다음 낱말이 넘어가 빈칸이 벌어지던 문단 {n_ok}개는 자간을 줄여(-18%까지) 그 낱말을 당겼습니다.")
+            self.notes.append(f"다음 낱말이 넘어가 빈칸이 벌어지던 문단 {n_ok}개는 문단 자간을 줄여(-18%까지) 그 낱말을 당겼습니다.")
         if n_left:
-            self.notes.append(f"빈칸이 벌어지는 줄이 남은 문단 {n_left}개 — 긴 낱말이 넘어가 자간으로는 못 당김(자간을 +5%까지 늘려 덜 벌어지게 한 것 포함). "
+            self.notes.append(f"빈칸이 벌어지는 줄이 남은 문단 {n_left}개 — 긴 낱말이 넘어가 자간으로는 못 당겨 그대로 두었습니다. "
                               "글을 고칠 수 있으면 아래 자리에서(정돈은 글을 바꾸지 않음):"
                               + "".join(f"\n   · {t}" for t in left[:20]) + (f"\n   · … 그 밖 {len(left) - 20}곳" if len(left) > 20 else ""))
 
     # ------------------------------------------------------------ 4. 끝 줄 두세 글자 올리기(사용자 원칙 — 자간으로만)
-    def _split_at(self, p, k):
-        """글자 위치 k에서 조각을 나눠(같은 글자 모양) k 뒤 글만 자간을 바꿀 수 있게. 나누지 못하면 False."""
-        pos = 0
-        for r in para_runs(p):
-            t = run_text(r)
-            if pos < k < pos + len(t):
-                if not (plain_run(r)):
-                    return False
-                tabs = run_tabs(r)
-                twin = copy.deepcopy(r)
-                set_run_text(r, t[:k - pos], self.tab_proto, tabs)
-                set_run_text(twin, t[k - pos:], self.tab_proto, tabs)
-                r.addnext(twin)
-                return True
-            pos += len(t)
-        return True
-
     def fonts_ok(self, p):
         fonts = {self.styles.char.get(r.get("charPrIDRef"), {}).get("font") for r in para_runs(p)
                  if r.find(T("hp:t")) is not None and run_text(r).strip()}
         return all(self.metrics.checked(f) or f in TIDY_FONTS for f in fonts if f)
 
-    def _content_runs(self, p, lo, hi):
-        """글자 위치 [lo, hi) 안에 통째로 든 글 조각(자간을 바꿀 조각)."""
-        out, pos = [], 0
-        for r in para_runs(p):
-            t = run_text(r)
-            st, pos = pos, pos + len(t)
-            if r.find(T("hp:t")) is not None and st >= lo and pos <= hi and t:
-                out.append(r)
-        return out
+    def _set_delta(self, p, d):
+        """문단(칸 글) 통째 자간을 d만큼 — 이름표까지는 그대로 두고 뒤 내용만, 둘째 줄 자리도 새 폭에(spaces.shift_spacing — 작성 모드와 같음).
+        원래 조각마다 자간이 다르던 문단은 그 차이를 그대로 두고 함께 줄인다. 되돌릴 목록을 돌려준다(바뀐 것이 없으면 빈 목록)."""
+        old = [(p, p.get("paraPrIDRef"), self._runs_state(p))]
+        return old if shift_spacing(p, d, self.styles, self.hedit, self.lay, FIT_FLOOR) else []
 
-    @staticmethod
-    def _shift(base, d):
-        """자간 base에 d를 더한 값. 줄일 때는 -18%까지(이미 그보다 좁은 조각은 그대로), 늘릴 때는 +5%까지 —
-        이미 -18% 언저리로 좁힌 글도 늘릴 수 있게(따옴표처럼 일부러 -30% 넘게 좁힌 조각만 그대로).
-        (실험: 원래 -18%인 문단은 늘리기도 안 돼 윗줄 빈 곳이 그대로였음)"""
-        if d < 0:
-            return base if base <= FIT_FLOOR else max(FIT_FLOOR, base + d)
-        if d > 0:
-            return base if base < -30 or base >= WIDEN_MAX else min(WIDEN_MAX, base + d)  # 실제 값 +5%가 상한
-        return base
-
-    def _set_delta(self, runs, d):
-        """조각마다 지금 자간에 d를 더한다(_shift). 되돌릴 목록을 돌려준다(바뀐 조각만)."""
-        old = []
-        for r in runs:
-            cid = r.get("charPrIDRef")
-            cur = self.styles.char.get(cid, {}).get("spacing", 0)
-            new = self._shift(cur, d)
-            if new != cur:
-                old.append((r, cid))
-                r.set("charPrIDRef", self.hedit.char_spacing(cid, new))
-        return old
-
-    @staticmethod
-    def _undo(old):
-        for r, cid in old:
-            r.set("charPrIDRef", cid)
-
-    def _break_at(self, p, i):
-        """글자 위치 i의 보통 빈칸을 줄 바꿈으로 바꾼다(한글 Shift+Enter). 그 조각이 글 하나뿐일 때만."""
-        pos = 0
-        for r in para_runs(p):
-            t = run_text(r)
-            if pos <= i < pos + len(t):
-                if t[i - pos] != " " or not (plain_run(r)):
-                    return False
-                edit_run_text(r, t[:i - pos] + "\n" + t[i - pos + 1:], self.tab_proto)
-                self.eol_ok.add(p)
-                return True
-            pos += len(t)
-        return False
+    def _undo(self, old):
+        for p, pid, state in reversed(old):
+            p.set("paraPrIDRef", pid)
+            self._restore_runs(p, state)  # 이름표 뒤에서 나눈 조각까지 되돌림
 
     @staticmethod
     def _tail_len(chs, line):
@@ -2416,19 +2106,14 @@ class Tidier:
         return len(re.sub(r"[^\w]|_", "", "".join(c[0] for c in chs[line[0]:line[1]])))
 
     def short_lines(self):
-        """끝 줄에 두세 글자(빈칸 빼고 SHORT_LAST자 이하)만 남은 글 문단 — 사용자 원칙(style-guide 1절):
-        ① 내용 글자의 자간을 1%씩 줄여(본문 -18%까지, 겹칠 만큼은 안 됨) 그 글자를 윗줄로 올린다.
-        ② 올리면 겹칠 만큼 줄여야 하면, 문단 자간을 1%씩 늘려(+5%까지) 윗줄 낱말이 끝 줄로 자연스럽게 내려와 끝 줄이
-           PUSH_LO자를 넘게 한다 — 윗줄은 양쪽 정렬로 꽉 찬 채(빈 곳이 남지 않음).
-        ③ 그래도 안 되면 윗줄 낱말 경계의 빈칸을 줄 바꿈으로 바꿔 끝 줄을 PUSH_LO~PUSH_HI자로 내리고, 짧아진 윗줄의 자간을
-           늘려(+5%까지) 빈 곳을 줄인다(한글은 줄 바꿈 바로 앞 줄을 벌리지 않아 그대로 두면 윗줄 끝이 빔).
-        머리 기호·이름표는 자간을 바꾸지 않는다(둘째 줄 맞춤 그대로). 맞대어 보지 않은 글꼴은 건드리지 않음."""
-        pulled, lowered, broke, cannot, unsure = [], [], [], [], 0
-        self._lowered = {}
+        """끝 줄에 두세 글자(빈칸 빼고 SHORT_LAST자 이하)만 남은 글 문단 — 문단 통째 자간을 1%씩 줄여(-18%까지, 겹칠 만큼은 안 됨) 윗줄로
+        올린다(사용자 원칙, style-guide 1절). 못 올리면 그대로 두고 자리를 알린다 — 자간을 늘리거나 줄 바꿈을 넣어 윗줄 낱말을 함께 내리던
+        것은 하지 않는다(v2.18 — 사람이 이어서 고칠 수 있게). 맞대어 보지 않은 글꼴은 건드리지 않음."""
+        pulled, cannot, unsure = [], [], 0
         for paras, body_w, _ in self.blocks():
             for p in paras:
                 if para_tables(p) or para_pics(p) or "\n" in para_text(p) or "\t" in para_text(p) or p in self._quote_ps:
-                    continue  # 조문 상자 인용 글은 끝 줄을 내리지 않음(줄 바꿈 넣기 없음 — quote_fit)
+                    continue  # 조문 상자 인용 글은 quote_fit이
                 if self.styles.para.get(p.get("paraPrIDRef"), {}).get("align") not in ("JUSTIFY", "DISTRIBUTE", "LEFT", None):
                     continue
                 chs, lines = self.lay.para_lines(p, body_w)
@@ -2440,133 +2125,25 @@ class Tidier:
                 if not self.fonts_ok(p):
                     unsure += 1
                     continue
-                text = para_text(p)
-                head = self.head_len(text)
-                # 머리 기호·이름표와 내용을 다른 조각으로 먼저 나눔 — 어림(Layout.chars)은 내용 조각에만 자간을 더해 보고,
-                # 실제로도 내용만 바꿔야 둘째 줄 맞춤이 그대로(한 조각 문단이면 자간이 아예 안 걸려 '못 올림'으로 나왔음)
-                if head and not self._split_at(p, head):
-                    unsure += 1
-                    continue
-                content = self._content_runs(p, head, len(text))
-                n = len(lines)
-                # ① 올리기
-                need = next((d for d in range(-1, FIT_FLOOR - 1, -1)
-                             if len(self.lay.para_lines(p, body_w, delta=d, shrink=SLACK)[1]) < n), None)
-                if need is not None:
-                    old = self._set_delta(content, need)
-                    if len(self.lay.para_lines(p, body_w)[1]) < n:
-                        self.mark(p, f"끝 줄 ‘{tail}’ — 자간 {need:+d}%로 윗줄에")
-                        pulled.append(tail)
-                        continue
-                    self._undo(old)
-                # ② 문단 자간을 조금 늘려 윗줄 낱말을 자연스럽게 내리기(윗줄은 꽉 찬 채)
-                # 낱말이 내려오는 가장 작은 값에서 멈추면 윗줄이 95%쯤 차 양쪽 정렬로 낱말 사이가 벌어진다(샘플: '총 ○○억원 …
-                # 따라' 줄 — 사용자 '위에 어색한 빈공간이 남지 않게'). 같은 낱말이 내려온 채로 자간을 더 늘려 윗줄이 가장 꽉 차는
-                # 값을 고른다 — 어림 오차 대비 쓸 수 있는 폭을 조금 줄여 봐도 줄 나눔이 같은 값까지만.
-                got, best_fill, cut, cands = None, 0.0, None, []
-                base_c = min((self.styles.char.get(r.get("charPrIDRef"), {}).get("spacing", 0) for r in content), default=0)
-                for d in range(1, max(WIDEN_MAX, WIDEN_MAX - base_c) + 1):
-                    c2, l2 = self.lay.para_lines(p, body_w, delta=d)
-                    ok = (len(l2) == n and self._tail_len(c2, l2[-1]) > PUSH_LO - 1
-                          and all(u / a >= FULL for _, _, u, a in l2[:-1]))
-                    if not ok:
-                        if got is not None:
-                            break
-                        continue
-                    starts = [x[0] for x in l2]
-                    if got is not None:
-                        _, l3 = self.lay.para_lines(p, body_w, delta=d, shrink=SLACK)
-                        if starts != cut or [x[0] for x in l3] != starts:
-                            break
-                    fill = min(u / a for _, _, u, a in l2[:-1])
-                    cands.append((d, fill))
-                    if got is None or fill > best_fill:
-                        got, best_fill, cut = d, fill, starts
-                if got is not None:
-                    first0 = self._content_spacing(p)
-                    old = self._set_delta(content, got)
-                    c2, l2 = self.lay.para_lines(p, body_w)
-                    if (len(l2) == n and self._tail_len(c2, l2[-1]) > PUSH_LO - 1
-                            and all(u / a >= FULL for _, _, u, a in l2[:-1])):
-                        last ="".join(c[0] for c in c2[l2[-1][0]:l2[-1][1]]).strip()
-                        self.mark(p, f"끝 줄 ‘{tail}’ — 올리면 글자가 겹쳐 문단 자간을 {got:+d}%p 늘려 윗줄 낱말을 함께 내림(끝 줄 ‘{last}’)")
-                        lowered.append(last)
-                        self._lowered[p] = dict(content=content, cands=cands, got=got, old=old, w=body_w, n=n, tail=tail,
-                                                first0=first0, idx=len(self.changes[p]) - 1)
-                        continue
-                    self._undo(old)
-                # ③ 줄 바꿈으로 내리고 윗줄 자간을 늘려 빈 곳 줄이기 — 서술식 문서·--no-breaks면 하지 않음(줄 바꿈 앞 줄 오른쪽이 빔)
-                if not self._breaks_ok():
-                    cannot.append(tail)
-                    continue
-                ps, pe = lines[-2][0], lines[-2][1]
-                tn = self._tail_len(chs, lines[-1])
-                best = None
-                for i in range(pe - 1, max(ps, head), -1):
-                    if chs[i][0] != " " or chs[i - 1][0] in (" ", "⎵", "⍽"):
-                        continue
-                    k = tn + len(re.sub(r"[ ⎵⍽]", "", "".join(c[0] for c in chs[i + 1:pe])))
-                    if k > PUSH_HI:
-                        break
-                    if k >= PUSH_LO:
-                        best = i  # 가장 적게 내리는 자리(윗줄 빈 곳이 가장 작음)
-                        break
-                if best is None or not self._break_at(p, best):
-                    cannot.append(tail)
-                    continue
-                c2, l2 = self.lay.para_lines(p, body_w)
-                if len(l2) != n:  # 줄 수가 바뀌면 되돌림
-                    self._unbreak(p)
-                    cannot.append(tail)
-                    continue
-                lo = max(head, l2[-2][0])
-                hi = l2[-2][1]
-                if lo > head:
-                    self._split_at(p, lo)
-                self._split_at(p, hi)  # 윗줄 글만 한 조각으로(줄 바꿈 뒤 끝 줄은 그대로)
-                upper = self._content_runs(p, lo, hi)
-                wide = 0
-                # 늘리는 폭: 실제 자간이 +5%(사용자 상한)가 될 때까지 — 원래 -18%로 좁힌 줄이면 보통 간격 쪽으로 되돌아가며 채움
-                base = min((self.styles.char.get(r.get("charPrIDRef"), {}).get("spacing", 0) for r in upper), default=0)
-                for d in range(1, WIDEN_MAX + 1):
-                    old = self._set_delta(upper, d)
-                    ok = bool(old) and len(self.lay.para_lines(p, body_w, shrink=SLACK)[1]) == n
-                    self._undo(old)
-                    if not ok:
-                        break
-                    wide = d
-                if wide:
-                    self._set_delta(upper, wide)
-                c3, l3 = self.lay.para_lines(p, body_w)
-                last = "".join(c[0] for c in c3[l3[-1][0]:l3[-1][1]]).strip()
-                fill = l3[-2][2] / l3[-2][3] if l3[-2][3] else 1
-                now = self.styles.char.get(upper[0].get("charPrIDRef"), {}).get("spacing", 0) if upper else 0
-                self.mark(p, f"끝 줄 ‘{tail}’ — 올리면 글자가 겹쳐 윗줄 낱말을 함께 내림(끝 줄 ‘{last}’, 줄 바꿈)"
-                             + (f", 윗줄 자간 {base:+d} → {now:+d}%로 빈 곳 채움(채움 {fill:.0%})" if wide else ""))
-                broke.append((last, fill))
+                if self._lift_tail(p, body_w):
+                    self.mark(p, f"끝 줄 ‘{tail}’ — 문단 자간을 줄여 윗줄에")
+                    pulled.append(tail)
+                else:
+                    cannot.append(f"‘{self.name(p)}…’({self._where(p)}, 끝 줄 ‘{tail}’)")
         if pulled:
-            self.notes.append(f"끝 줄에 두세 글자만 남은 문단 {len(pulled)}개는 자간을 조금 줄여 윗줄로 올렸습니다"
-                              f"(예: ‘{pulled[0]}’ — 글은 그대로, 본문 -18%까지).")
-        if lowered:
-            self.notes.append(f"올리면 글자가 겹치는 문단 {len(lowered)}개는 문단 자간을 조금 늘려(실제 값 +5%까지) 윗줄 낱말을 함께 내렸습니다"
-                              f"(끝 줄 {PUSH_LO}자 넘게, 윗줄은 꽉 찬 채 — 예: ‘{lowered[0]}’).")
-        if broke:
-            low = [f for _, f in broke if f < FULL]
-            self.notes.append(f"올리면 글자가 겹치고 자간을 늘려도 안 내려오는 문단 {len(broke)}개는 윗줄 낱말 앞에 줄 바꿈을 넣어 함께 내리고 "
-                              f"윗줄 자간을 늘려 빈 곳을 줄였습니다(예: ‘{broke[0][0]}’)"
-                              + (f" — 그래도 윗줄 끝이 조금 빈 곳 {len(low)}개(한글에서 확인)" if low else "") + ".")
+            self.notes.append(f"끝 줄에 두세 글자만 남은 문단 {len(pulled)}개는 문단 자간을 조금 줄여 윗줄로 올렸습니다"
+                              f"(예: ‘{pulled[0]}’ — 글은 그대로, -18%까지).")
         if cannot:
-            self.notes.append(f"끝 줄 두세 글자 {len(cannot)}곳은 올리지도 내리지도 못해 그대로 두었습니다(예: ‘{cannot[0]}’) — "
-                              "낱말 하나를 빼거나 순서를 바꾸면 됨(글 고침은 정돈이 하지 않음).")
+            self.notes.append(f"끝 줄 두세 글자 {len(cannot)}곳은 자간으로 올리지 못해 그대로 두었습니다 — 낱말 하나를 빼거나 순서를 바꾸면 됨"
+                              "(글 고침은 정돈이 하지 않음): " + ", ".join(cannot[:8]) + (f" 외 {len(cannot) - 8}곳" if len(cannot) > 8 else ""))
         if unsure:
             self.notes.append(f"끝 줄 두세 글자가 남은 문단 {unsure}개는 폭을 맞대어 보지 않은 글꼴이라 자간을 바꾸지 않았습니다(한글에서 확인).")
 
     def narrow_short_lines(self):
         """좁은 표 칸(본문 규칙을 쓰지 않는 칸 — _wide 아님)에도 끝 줄 두서너 자 규칙(사용자 2026-11-15 신청서 '예상 사용기간' 칸
-        '4주(기본) 필요 시 최대 / 8주' — '8주(두글자)가 내려와있다'): ① 칸 글 자간을 1%씩 줄여(-18%까지) 한 줄 덜 쓰게 올린다
-        ② 안 되면 윗줄 마지막 낱말 하나를 함께 내린다('필요 시 / 최대 8주' — 줄 바꿈) ③ 그래도 안 되면 알림만.
+        '4주(기본) 필요 시 최대 / 8주' — '8주(두글자)가 내려와있다'): 칸 글 자간을 1%씩 줄여(-18%까지) 한 줄 덜 쓰게 올린다. 안 되면 알림만.
         칸보다 긴 낱말 하나(글자 단위로 끊김)·조문 상자 인용 글·맞대어 보지 않은 글꼴은 그대로."""
-        pulled, pushed, cannot = [], [], []
+        pulled, cannot = [], []
         for sec in self.secs:
             for tbl in sec.iter(T("hp:tbl")):
                 for tc, w, _ in self._cells(tbl):
@@ -2586,316 +2163,80 @@ class Tidier:
                         if any(c[0] != " " for c in chs[lines[-2][1] - 1:lines[-2][1]]) and " " not in "".join(
                                 c[0] for c in chs[lines[-2][0]:lines[-2][1]]).strip():
                             continue  # 윗줄이 낱말 하나(칸보다 긴 낱말이 글자 단위로 끊김)
-                        head = self.head_len(text)
-                        if head and not self._split_at(p, head):
-                            continue
-                        content = self._content_runs(p, head, len(text))
-                        n = len(lines)
-                        need = next((d for d in range(-1, FIT_FLOOR - 1, -1)
-                                     if len(self.lay.para_lines(p, w, delta=d, shrink=SLACK)[1]) < n), None)
-                        if need is not None:
-                            old = self._set_delta(content, need)
-                            if len(self.lay.para_lines(p, w)[1]) < n:
-                                self.mark(p, f"좁은 칸 끝 줄 ‘{tail}’ — 자간 {need:+d}%로 윗줄에")
-                                pulled.append(tail)
-                                continue
-                            self._undo(old)
-                        ps, pe = lines[-2][0], lines[-2][1]
-                        at = next((i for i in range(pe - 1, max(ps, head), -1)
-                                   if chs[i][0] == " " and chs[i - 1][0] not in (" ", "⎵", "⍽")
-                                   and "".join(c[0] for c in chs[ps:i]).strip()), None)  # 윗줄 마지막 낱말 앞 빈칸
-                        if at is None or not self._break_at(p, at):
+                        if self._lift_tail(p, w):
+                            self.mark(p, f"좁은 칸 끝 줄 ‘{tail}’ — 칸 글 자간을 줄여 윗줄에")
+                            pulled.append(tail)
+                        else:
                             cannot.append(tail)
-                            continue
-                        c2, l2 = self.lay.para_lines(p, w)
-                        if len(l2) != n:
-                            self._swap_char(p, at, "\n", " ")
-                            cannot.append(tail)
-                            continue
-                        last = "".join(c[0] for c in c2[l2[-1][0]:l2[-1][1]]).strip()
-                        self.mark(p, f"좁은 칸 끝 줄 ‘{tail}’ — 윗줄 낱말을 함께 내림(끝 줄 ‘{last}’, 줄 바꿈)")
-                        pushed.append(last)
         if pulled:
             self.notes.append(f"좁은 표 칸에서 끝 줄에 두서너 자만 남던 칸 글 {len(pulled)}개는 자간을 줄여(-18%까지) 윗줄로 올렸습니다"
                               f"(예: ‘{pulled[0]}’).")
-        if pushed:
-            self.notes.append(f"좁은 표 칸에서 올리지 못한 칸 글 {len(pushed)}개는 윗줄 마지막 낱말을 함께 내렸습니다(예: ‘{pushed[0]}’ — 줄 바꿈).")
         if cannot:
-            self.notes.append(f"좁은 표 칸 끝 줄 두서너 자 {len(cannot)}곳은 올리지도 내리지도 못해 그대로 두었습니다(예: ‘{cannot[0]}’) — "
+            self.notes.append(f"좁은 표 칸 끝 줄 두서너 자 {len(cannot)}곳은 자간으로 올리지 못해 그대로 두었습니다(예: ‘{cannot[0]}’) — "
                               "칸을 넓히거나 낱말을 줄이면 됨.")
 
     def _content_spacing(self, p):
-        """머리 기호·이름표 뒤 내용 첫 글자의 자간(%)."""
-        text = para_text(p)
-        k = self.head_len(text)
-        while k < len(text) and text[k] in " ⎵⍽　\t":
-            k += 1
-        pos = 0
+        """문단에서 글자 수가 가장 많은 자간(%) — 작성 모드와 같은 셈(옛 판이 따옴표·가운데점에 준 조각은 뺌)."""
+        count = {}
         for r in para_runs(p):
             t = run_text(r)
-            if pos <= k < pos + len(t) and r.find(T("hp:t")) is not None:
-                return self.styles.char.get(r.get("charPrIDRef"), {}).get("spacing", 0)
-            pos += len(t)
-        return None
-
-    def harmonize(self):
-        """끝 줄을 내리려고 문단 자간을 늘린 문단(short_lines ②)은 같은 낱말이 내려오는 자간이 여럿일 수 있다 — 그 가운데 같은 □
-        아래 같은 수준 이웃 줄(앞·뒤)의 내용 자간에 가장 가까운 값을 고른다(같으면 윗줄이 더 꽉 차는 값). 이웃 줄보다 자간이 넓으면
-        그 줄 글자만 커 보인다(사용자: '사업비 글자가 조금 큰거 같은데' — 크기는 같고 자간 -2% 대 -7%였음, '이름표는 위아래 직선
-        정렬이니 뒤에 글자의 자간만 줄이는 거죠')."""
-        if not self._lowered:
-            return
-        order, group = [], 0
-        for paras, _, scope in self.blocks():
-            group += scope != "본문"
-            for p in paras:
-                if para_tables(p) or para_pics(p):
-                    continue
-                lv = self.level(para_text(p))
-                if lv == 1:
-                    group += 1
-                elif lv:
-                    order.append((p, group, lv))
-        pos = {p: i for i, (p, _, _) in enumerate(order)}
-        moved = 0
-        for p, info in self._lowered.items():
-            if p not in pos or len(info["cands"]) < 2 or info["first0"] is None:
-                continue
-            i = pos[p]
-            _, g, lv = order[i]
-            near = []
-            for step in (-1, 1):
-                j = i + step
-                while 0 <= j < len(order) and order[j][1] == g and order[j][2] > lv:
-                    j += step
-                if 0 <= j < len(order) and order[j][1] == g and order[j][2] == lv:
-                    v = self._content_spacing(order[j][0])
-                    if v is not None:
-                        near.append(v)
-            if not near:
-                continue
-            target = sum(near) / len(near)
-            d = min(info["cands"], key=lambda c: (abs(self._shift(info["first0"], c[0]) - target), -c[1]))[0]
-            if d == info["got"]:
-                continue
-            self._undo(info["old"])
-            old = self._set_delta(info["content"], d)
-            c2, l2 = self.lay.para_lines(p, info["w"])
-            if not (len(l2) == info["n"] and self._tail_len(c2, l2[-1]) > PUSH_LO - 1
-                    and all(u / a >= FULL for _, _, u, a in l2[:-1])):
-                self._undo(old)
-                self._set_delta(info["content"], info["got"])
-                continue
-            last = "".join(c[0] for c in c2[l2[-1][0]:l2[-1][1]]).strip()
-            now = self._content_spacing(p)
-            self.changes[p][info["idx"]] = (f"끝 줄 ‘{info['tail']}’ — 올리면 글자가 겹쳐 문단 자간을 {d:+d}%p 늘려 윗줄 낱말을 함께 "
-                                            f"내림(끝 줄 ‘{last}’, 내용 자간 {now:+d}% — 이웃 줄과 비슷하게)")
-            moved += 1
-        if moved:
-            self.notes.append(f"끝 줄을 내리려 자간을 늘린 문단 {moved}개는 내용 자간을 이웃 줄(같은 □ 아래 같은 수준)과 비슷하게 "
-                              "골랐습니다 — 그 줄 글자만 커 보이지 않게.")
-
-    def connector_lines(self):
-        """줄 끝에 화살표·연결어(+·및·또는·= 등)만 남으면 그 앞에서 줄을 바꿔 다음 줄 첫머리로 — 작성 모드와 같은 사용자 원칙, 표 칸에도(양식 시험 2026-11-09
-        '… → 범위 → / 기간 → 확인'). 줄 수가 늘면 그대로. 윗줄 빈 곳은 다음 단계(fill_broken)가 자간으로 채운다."""
-        if not self._breaks_ok():
-            return
-        n = 0
-        law = self._law_ref_paras()
-        for paras, w, _ in self.blocks():
-            for p in paras:
-                text = para_text(p)
-                if para_tables(p) or para_pics(p) or "\t" in text or not text.strip() or re.search(r"\n[ ⎵⍽　]+", text):
-                    continue
-                if p in self._quote_ps or p in law:
-                    continue  # 조문 상자 인용 글·참고 근거법령 원문에는 줄 바꿈을 넣지 않음(작성 모드와 같게 — --all 정돈이 '소하천구역⏎및'을 넣던 것, 2026-11-18)
-                if self.styles.para.get(p.get("paraPrIDRef"), {}).get("align") not in ("JUSTIFY", "DISTRIBUTE", "LEFT", None):
-                    continue
-                for _try in range(4):
-                    chs, lines = self.lay.para_lines(p, w)
-                    if len(lines) < 2:
-                        break
-                    hit = None
-                    for s0, e0, _u, _a in lines[:-1]:
-                        seg = "".join(c[0] for c in chs[s0:e0]).rstrip()
-                        words = seg.split(" ")
-                        if len(words) >= 3 and words[-1] in CONNECTORS and (e0 >= len(chs) or chs[e0][0] != "\n"):
-                            hit = s0 + len(seg) - len(words[-1])
-                            break
-                    if hit is None or chs[hit - 1][0] != " " or not self._break_at(p, hit - 1):
-                        break
-                    if len(self.lay.para_lines(p, w)[1]) > len(lines):
-                        self._swap_char(p, hit - 1, "\n", " ")
-                        break
-                    self.mark(p, "줄 끝 화살표·연결어를 다음 줄 첫머리로")
-                    n += 1
-        if n:
-            self.notes.append(f"줄 끝에 남던 화살표·연결어 {n}곳을 다음 줄 첫머리로 내렸습니다.")
-
-    def _law_ref_paras(self):
-        """참고 근거법령(참고 머리표 제목에 '법령'·'조문') 쪽의 본문 문단 — 원문 인용이라 줄 바꿈을 넣지 않는다(작성 모드 law_paras와 같은 뜻)."""
-        out, in_law = set(), False
-        for sec in self.secs:
-            for p in [x for x in sec if x.tag == T("hp:p")]:
-                tables = para_tables(p)
-                if tables:
-                    t = tables[0]
-                    if t.get("rowCnt") == "1" and t.get("colCnt") != "1":
-                        grid = table_grid(t)
-                        if grid and REF_RE.match(" ".join(para_text(cp) for cp in cell_paras(grid[0][4]))):
-                            title = " ".join(para_text(cp) for *_, tc in grid for cp in cell_paras(tc))
-                            in_law = bool(re.search(r"법령|조문|법규|판례|해석|회신", title))  # 판례·해석례 발췌도 원문 인용
-                    continue
-                if in_law:
-                    out.add(p)
-        return out
-
-    def _newline_before(self, p, i):
-        """글자 위치 i 앞에서 줄을 바꾼다 — 앞이 보통 빈칸이면 그 빈칸을 줄 바꿈으로, 아니면('없음(대법원') 줄 바꿈을 끼움.
-        바꿨으면 되돌리기 함수를, 못 했으면 None."""
-        text = para_text(p)
-        if i > 0 and text[i - 1] == " ":
-            return (lambda: self._swap_char(p, i - 1, "\n", " ")) if self._break_at(p, i - 1) else None
-        pos = 0
-        for r in para_runs(p):
-            t = run_text(r)
-            if pos <= i < pos + len(t):
-                if not plain_run(r):
-                    return None
-                edit_run_text(r, t[:i - pos] + "\n" + t[i - pos:], self.tab_proto)
-                self.eol_ok.add(p)
-                return lambda: self._swap_char(p, i, "\n", "")
-            pos += len(t)
-        return None
-
-    def opener_lines(self):
-        """여는 기호(괄호·낫표·따옴표)·화살표로 시작하는 덩어리가 줄 끝에서 갈라지면 기호 앞에서 줄을 바꾼다 — 작성 모드
-        opener_breaks와 같은 규칙·같은 셈(fit_lines.opener_cut, 사용자 2026-11-15·18). 글은 바꾸지 않고 줄 바꿈만. 표 칸 보고서
-        글에도(신청서 '개발내용' 칸 '→ 사용자'), 조문 상자 인용 글·참고 근거법령 원문에는 넣지 않는다. 줄 수가 늘면 되돌린다."""
-        if not self._breaks_ok():
-            return
-        n = 0
-        law = self._law_ref_paras()
-        for paras, w, _ in self.blocks():
-            for p in paras:
-                text = para_text(p)
-                if para_tables(p) or para_pics(p) or "\t" in text or not text.strip() or re.search(r"\n[ ⎵⍽　]+", text):
-                    continue
-                if p in self._quote_ps or p in law or not self.fonts_ok(p):
-                    continue
-                if self.styles.para.get(p.get("paraPrIDRef"), {}).get("align") not in ("JUSTIFY", "DISTRIBUTE", "LEFT", None):
-                    continue
-                for _try in range(4):
-                    chs, lines = self.lay.para_lines(p, w)
-                    if len(lines) < 2:
-                        break
-                    hit = opener_cut(chs, lines, self.head_len(para_text(p)))
-                    if hit is None:
-                        break
-                    undo = self._newline_before(p, hit[1])
-                    if undo is None:
-                        break
-                    if len(self.lay.para_lines(p, w)[1]) > len(lines):
-                        undo()
-                        break
-                    self.mark(p, "기호로 시작하는 덩어리를 다음 줄 첫머리로")
-                    n += 1
-        if n:
-            self.notes.append(f"줄 끝에서 갈라지던 괄호·낫표·화살표 덩어리 {n}곳은 기호 앞에서 줄을 바꿔 다음 줄 첫머리로 내렸습니다"
-                              "(윗줄이 많이 비지 않을 때 — 사용자 원칙).")
+            if r.find(T("hp:t")) is not None and t:
+                sp = self.styles.char.get(r.get("charPrIDRef"), {}).get("spacing", 0)
+                if sp >= FIT_FLOOR:
+                    count[sp] = count.get(sp, 0) + len(t)
+        return max(count, key=count.get) if count else 0
 
     def fill_broken(self):
-        """줄 바꿈(Shift+Enter)으로 끝나는 줄은 한글이 양쪽 정렬로 벌리지 않아 줄 끝이 빈다 — 끝 줄 균형을 맞추려고 넣은 줄 바꿈
-        (작성 도구의 '함께 내리기' 등)이면 그 줄이 80% 넘게 찬 것 — 자간을 늘려(실제 값 +5%까지) 빈 곳을 채운다
-        (사용자: '다섯 글자 넘게 아래로 내리는 경우 위에 어색한 빈 공간이 남지 않게 글자 간격을 조정'). 줄 바꿈 뒤를 빈칸으로
-        들인 문단(둘째 줄 흉내)과 맞대어 보지 않은 글꼴은 건드리지 않음."""
-        n = unbroken = 0
+        """줄 바꿈(Shift+Enter)으로 끝나는 줄은 한글이 양쪽 정렬로 벌리지 않아 줄 끝이 빈다 — 그 줄이 80% 넘게 찼고, 줄 바꿈을 빈칸으로
+        풀면 저절로 윗줄이 꽉 차고 끝 줄도 짧지 않으면 푼다(낱말 안 줄 바꿈·줄 바꿈 뒤를 빈칸으로 들인 문단·맞대어 보지 않은 글꼴은 그대로).
+        그 밖의 줄 바꿈은 작성자가 둔 그대로 둔다(자간을 늘려 채우지 않음 — v2.18)."""
+        unbroken = 0
         for paras, body_w, _ in self.blocks():
             for p in paras:
                 text = para_text(p)
                 if "\n" not in text or "\t" in text or para_tables(p) or para_pics(p) or re.search(r"\n[ ⎵⍽　]+", text):
                     continue
-                if p in self._quote_ps:
+                if p in self._quote_ps or not self.fonts_ok(p):
                     continue  # 조문 상자 인용 글은 quote_fit이 자간으로만
-                if not self.fonts_ok(p):
-                    continue
-                head = self.head_len(text)
                 chs, lines = self.lay.para_lines(p, body_w)
-                count = len(lines)
-                for li in range(len(lines) - 1):
-                    chs, lines = self.lay.para_lines(p, body_w)
-                    s0, e0, used, avail = lines[li]
+                for s0, e0, used, avail in lines[:-1]:
                     e0 = self._ends_break(chs, e0)
                     if e0 is None or not avail or not (BROKEN_MIN <= used / avail < FULL):
                         continue
-                    # 먼저 그 줄 바꿈을 풀어(빈칸으로) 한글이 저절로 나누게 해 본다 — 정돈으로 내어쓰기가 바뀌어 더는 필요 없는
-                    # 줄 바꿈이면 윗줄이 양쪽 정렬로 꽉 차고 끝 줄도 짧지 않음(그러면 푼 채로 둠)
                     # 앞뒤에 빈칸이 없는 줄 바꿈은 풀지 않는다 — 낱말 안 줄 바꿈이면 없던 빈칸이 생김(평가 2026-11-09: 공원안내판↵정비사업)
-                    spaced = chs[e0 - 1][0] in " ⎵⍽" or (e0 + 1 < len(chs) and chs[e0 + 1][0] in " ⎵⍽")
-                    if spaced and self._swap_char(p, e0, "\n", ""):
-                        ok = self._pull_sparse(p, body_w, head, mark=False)
-                        c2, l2 = self.lay.para_lines(p, body_w)
-                        if ok and len(l2) > 1 and self._tail_len(c2, l2[-1]) <= SHORT_LAST:
-                            # 풀면 끝 줄이 두세 글자 — 자간을 줄여 윗줄로(끝 줄 규칙 ①). 안 그러면 첫 정돈은 줄 바꿈을 두고 자간만 늘렸다가
-                            # 두 번째 정돈에서야 풀림(표 칸 시험 tables2)
-                            self._lift_tail(p, body_w, head)
-                            c2, l2 = self.lay.para_lines(p, body_w)
-                        if ok and len(l2) <= count and self._tail_len(c2, l2[-1]) > SHORT_LAST:
-                            self.mark(p, f"줄 바꿈을 풀어 저절로 나눔(윗줄 채움 {used / avail:.0%} → 꽉 참)")
-                            self.eol_ok.add(p)
-                            unbroken += 1
-                            count = len(l2)
-                            break
-                        self._insert_char(p, e0, "\n")
-                    lo = max(head, s0)
-                    if not (self._split_at(p, lo) and self._split_at(p, e0)):
+                    if not (chs[e0 - 1][0] in " ⎵⍽" or (e0 + 1 < len(chs) and chs[e0 + 1][0] in " ⎵⍽")):
                         continue
-                    seg = self._content_runs(p, lo, e0)
-                    spacings = [self.styles.char.get(r.get("charPrIDRef"), {}).get("spacing", 0) for r in seg]
-                    base = min(spacings, default=0)
-                    wide = 0
-                    # 실제 값 +5%까지 한 번에 — 차이 +5%p씩만 늘리면 두 번째 정돈이 또 늘림(-4 → +1 → +5, 평가 2026-11-09)
-                    for d in range(1, WIDEN_MAX - min([v for v in spacings if v >= -30] + [0]) + 1):
-                        old = self._set_delta(seg, d)
-                        _, l2 = self.lay.para_lines(p, body_w, shrink=SLACK)
-                        ok = bool(old) and len(l2) == count
-                        self._undo(old)
-                        if not ok:
-                            break
-                        wide = d
-                    if wide:
-                        self._set_delta(seg, wide)
-                        _, l3 = self.lay.para_lines(p, body_w)
-                        now = self.styles.char.get(seg[0].get("charPrIDRef"), {}).get("spacing", 0) if seg else 0
-                        self.mark(p, f"줄 바꿈으로 끝나는 줄의 빈 곳을 자간 {base:+d} → {now:+d}%로 채움"
-                                     f"(채움 {used / avail:.0%} → {l3[li][2] / l3[li][3]:.0%})")
-                        n += 1
+                    pid0, state0 = p.get("paraPrIDRef"), self._runs_state(p)
+                    if not self._swap_char(p, e0, "\n", ""):
+                        continue
+                    ok = self._pull_sparse(p, body_w, mark=False)
+                    c2, l2 = self.lay.para_lines(p, body_w)
+                    if ok and len(l2) > 1 and self._tail_len(c2, l2[-1]) <= SHORT_LAST:
+                        # 풀면 끝 줄이 두세 글자 — 자간을 줄여 윗줄로. 안 그러면 두 번째 정돈에서야 풀림(표 칸 시험 tables2)
+                        self._lift_tail(p, body_w)
+                        c2, l2 = self.lay.para_lines(p, body_w)
+                    if ok and len(l2) <= len(lines) and self._tail_len(c2, l2[-1]) > SHORT_LAST:
+                        self.mark(p, f"줄 바꿈을 풀어 저절로 나눔(윗줄 채움 {used / avail:.0%} → 꽉 참)")
+                        self.eol_ok.add(p)
+                        unbroken += 1
+                        break
+                    p.set("paraPrIDRef", pid0)
+                    self._restore_runs(p, state0)
         if unbroken:
             self.notes.append(f"줄 바꿈으로 끝나 줄 끝이 비던 줄 {unbroken}개는 줄 바꿈이 더는 필요 없어 풀었습니다(한글이 저절로 나눠 윗줄이 꽉 참).")
-        if n:
-            self.notes.append(f"줄 바꿈으로 끝나 줄 끝이 비던 줄 {n}개는 자간을 늘려(실제 값 +5%까지) 빈 곳을 채웠습니다"
-                              "(한글은 줄 바꿈 앞 줄을 양쪽으로 벌리지 않음).")
 
-    def _lift_tail(self, p, w, head):
-        """내용 글자 자간을 줄여(-18%까지) 끝 줄을 윗줄로 올린다. 못 올리면 바꾼 것 없음."""
+    def _lift_tail(self, p, w):
+        """문단 통째 자간을 줄여(-18%까지) 끝 줄을 윗줄로 올린다. 올렸으면 True, 못 올리면 바꾼 것 없이 False."""
         n = len(self.lay.para_lines(p, w)[1])
         need = next((d for d in range(-1, FIT_FLOOR - 1, -1)
                      if len(self.lay.para_lines(p, w, delta=d, shrink=SLACK)[1]) < n), None)
-        if need is None or (head and not self._split_at(p, head)):
-            return
-        old = self._set_delta(self._content_runs(p, head, len(para_text(p))), need)
-        if len(self.lay.para_lines(p, w)[1]) >= n:
-            self._undo(old)
-
-    def _insert_char(self, p, i, ch):
-        """글자 위치 i 앞에 글자 하나를 다시 넣는다(_swap_char로 뺀 줄 바꿈 되돌리기)."""
-        pos = 0
-        for r in para_runs(p):
-            t = run_text(r)
-            if pos <= i <= pos + len(t) and plain_run(r):
-                edit_run_text(r, t[:i - pos] + ch + t[i - pos:], self.tab_proto)
-                return
-            pos += len(t)
+        if need is None:
+            return False
+        old = self._set_delta(p, need)
+        if old and len(self.lay.para_lines(p, w)[1]) < n:
+            return True
+        self._undo(old)
+        return False
 
     def _swap_char(self, p, i, a, b):
         """글자 위치 i의 a를 b로(b가 빈 글이면 뺌). 그 조각이 글 하나뿐일 때만."""
@@ -2909,10 +2250,6 @@ class Tidier:
                 return True
             pos += len(t)
         return False
-
-    def _breaks_ok(self):
-        """정돈이 강제 줄 바꿈을 넣어도 되는가 — 서술식 문서(표시 narr)·--no-breaks면 아니오(받은 글 2026-11-26 1번, 작성과 같게)."""
-        return not (self.narr or self.no_breaks)
 
     OPENERS = "(「『‘“[〔"
 
@@ -2954,12 +2291,6 @@ class Tidier:
             self.notes.append(fix_note(f"줄 바꿈을 없앤 뒤 빈칸이 크게 벌어지는 줄이 생긴 문단 {len(loose)}개 — 긴 낱말이 넘어감. 괄호 근거를 문장 안으로 "
                                        "옮기거나 어순을 바꾸면 좋아집니다: " + ", ".join(loose[:6])))
 
-    def _unbreak(self, p):
-        for r in para_runs(p):
-            t = run_text(r)
-            if "\n" in t and plain_run(r):
-                edit_run_text(r, t.replace("\n", " "), self.tab_proto)
-
     def cell_middle(self):
         n_tbl = 0
         for sec in self.secs:
@@ -2986,38 +2317,8 @@ class Tidier:
             self.notes.append(f"표 {n_tbl}개의 칸 글을 세로 가운데로 맞췄습니다(위·아래 붙임이던 칸).")
         return n_tbl
 
-    # ------------------------------------------------------------ 6. 빈칸 한 칸(사용자 2026-11-08)
-    def one_space(self):
-        """조판 부호를 켜면 ○·- 뒤마다 [고정폭 빈 칸]이 두 개, 이름표 안에는 여덟 개씩 보였다(사용자: '한칸만 띄워야 하는 곳에
-        두칸 띄움이 있는 곳이 많다 … 불필요한 연속 두칸 띄우기는 한칸 띄우기로 바꾸라. 지금까지 정한 규칙이 흐트러지면 안되겠지').
-        보통 빈칸·묶음 빈칸·반각 빈칸 한 개로 바꾸면 양쪽 정렬에서 늘고 줄어 둘째 줄 맞춤이 0.5~1mm 어긋났다(한글 2024 시험).
-        그래서 폭은 그대로 두고 글자 수만 줄인다: ① 머리(내용 앞)의 고정폭 빈칸 두 개 = 장평 200% 고정폭 빈칸 한 개(실측
-        0.498글자 — 보통 빈칸 한 칸, 양쪽 정렬에도 그대로) ② 머리 기호 앞 줄머리 빈칸은 문단 여백으로 옮김(자리 그대로, 부호 없음).
-        폭이 같아 둘째 줄 맞춤·이름표 폭·쪽 나눔은 바뀌지 않는다."""
-        n_gap = sum(self._compact_fw(p) for p in self.all_paras())
-        if n_gap:
-            self.notes.append(f"머리 기호 뒤·이름표 안의 고정폭 빈칸 두 개(보통 빈칸 한 칸 폭) {n_gap}곳을 장평을 두 배로 한 고정폭 빈칸 "
-                              "한 개로 바꿨습니다 — 폭은 같고 조판 부호는 한 칸(둘째 줄 맞춤 그대로).")
-        # 기호 없이 빈칸으로 들인 첫 줄('      (갑설) …')의 줄머리 빈칸은 자간 0 — 줄 맞춤 자간이 빈칸까지 줄여 같은 역할 첫 줄의
-        # 시작 자리가 어긋나던 것(받은 글 2026-11-26 5번). 줄 수가 늘면 되돌림
-        w = self.box(self.secs[0])[0] if self.secs else 0
-        n_lead = 0
-        for p in self.body:  # 본문 문단만 — 양식 표 칸 글은 그대로(받은 요청 2026-11-22 10번)
-            if para_tables(p) or para_pics(p):
-                continue
-            n0 = len(self.lay.para_lines(p, w)[1])
-            saved = self._runs_state(p)
-            if protect_lead(p, self.styles, self.hedit, self.split, self.tab_proto):
-                if len(self.lay.para_lines(p, w)[1]) > n0:
-                    self._restore_runs(p, saved)
-                    continue
-                self.touched.add(p)
-                self.mark(p, "줄머리 빈칸 자간을 0%로(같은 역할 첫 줄 시작 자리 맞춤)")
-                n_lead += 1
-        if n_lead:
-            self.notes.append(f"머리 기호 없이 빈칸으로 들인 첫 줄 {n_lead}곳의 줄머리 빈칸 자간을 0%로 했습니다 — 줄 맞춤 자간이 빈칸까지 "
-                              "줄여 (갑설)·(을설)처럼 같은 역할 첫 줄의 시작 자리가 어긋나지 않게.")
-        self._lead_starts()
+    # ------------------------------------------------------------ 6. 빈칸
+    LEAD_LABEL_RE = re.compile(r"^[ ⎵⍽　]+(?=[(〔［\[][^)〕］\]\n]{1,14}[)〕］\]])")  # 빈칸으로 들인 '(갑설)'·'〔부서 검토의견〕' 줄
 
     def _lead_starts(self):
         """괄호·꺾쇠 이름표로 시작하는 첫 줄('(갑설)'·'(을설)'·'〔부서 검토의견〕'·'(쟁점 1)')의 시작 자리가 0.5mm 넘게 다르면 알린다
@@ -3078,7 +2379,7 @@ class Tidier:
             if p not in body and re.search(r"\S {3,}\S", text):
                 n += hit
                 continue
-            k = self.head_len(text) if self.split(text)[1] else 0
+            k = self.head_len(text) if self.split(text)[1] or label_content(text) else 0  # 이름표 '(대    상)' 안 빈칸은 폭 맞추기
             m0 = re.match(r"^[ ⎵⍽　]*", text)
             k = max(k, m0.end() if m0 else 0)
             pos = 0
@@ -3105,31 +2406,37 @@ class Tidier:
 
     def leading(self):
         """머리 기호 앞 줄머리 빈칸을 문단 왼쪽 여백(또는 첫 줄 들여쓰기)으로 옮긴다 — 자리는 같고 빈칸 부호는 없음. 줄 맞춤
-        단계보다 먼저 해야 줄 채움(%)을 같은 폭으로 잰다(나중에 하면 두 번째 정돈이 다른 줄을 '덜 참'으로 보고 다시 당겼음)."""
-        n = 0
+        단계보다 먼저 해야 줄 채움(%)을 같은 폭으로 잰다(나중에 하면 두 번째 정돈이 다른 줄을 '덜 참'으로 보고 다시 당겼음).
+        머리 기호 없이 빈칸으로 들인 이름표 줄('      (갑설) …')도 본문에서는 첫 줄 들여쓰기로(빈칸 폭은 자간 0%로 잼) — 줄마다 자간이 달라
+        같은 역할 첫 줄의 시작 자리가 어긋나던 것(받은 글 2026-11-26 5번). 줄 수가 늘면 그대로."""
+        n = n_lab = 0
         self._lead_moved = set()
         w = self.box(self.secs[0])[0] if self.secs else 0  # 글자 폭만 쓰므로 표 칸 문단도 본문 폭으로 어림해도 같음
+        body = set(self.body)
         for p in self.all_paras():  # 표 칸 안 '  ○ (평가근거) …'도
-            if not (para_tables(p) or para_pics(p)) and self._lead_to_margin(p, w):
+            if para_tables(p) or para_pics(p):
+                continue
+            if lead_to_margin(p, self.styles, self.hedit, self.lay, self.split, self.fonts_ok, self.tab_proto, w):
+                self.touched.add(p)
                 self._lead_moved.add(p)
                 self.mark(p, "줄머리 빈칸을 문단 왼쪽 여백으로(자리 그대로)")
                 n += 1
+            elif p in body and self.LEAD_LABEL_RE.match(para_text(p)) and not self.split(para_text(p))[1]:
+                n0, pid0, state0 = len(self.lay.para_lines(p, w)[1]), p.get("paraPrIDRef"), self._runs_state(p)
+                if not lead_to_margin(p, self.styles, self.hedit, self.lay, self.split, self.fonts_ok, self.tab_proto, w, plain=True):
+                    continue
+                if len(self.lay.para_lines(p, w)[1]) > n0:
+                    p.set("paraPrIDRef", pid0)
+                    self._restore_runs(p, state0)
+                    continue
+                self.touched.add(p)
+                self.mark(p, "줄머리 빈칸을 첫 줄 들여쓰기로(같은 역할 첫 줄 시작 자리 맞춤)")
+                n_lab += 1
         if n:
             self.notes.append(f"머리 기호 앞 줄머리 빈칸 {n}곳을 문단 왼쪽 여백으로 옮겼습니다 — 자리는 같고 빈칸 부호는 없음.")
-
-    def _lead_to_margin(self, p, w):
-        """머리 기호 앞 줄머리 빈칸을 문단 여백으로(spaces.lead_to_margin — 작성과 같은 규칙)."""
-        if lead_to_margin(p, self.styles, self.hedit, self.lay, self.split, self.fonts_ok, self.tab_proto, w):
-            self.touched.add(p)
-            return True
-        return False
-
-    def _compact_fw(self, p):
-        """머리의 고정폭 빈칸 두 개를 장평 두 배 한 개로(spaces.compact_fw — 작성과 같은 규칙). 바꾼 묶음 수."""
-        n = compact_fw(p, self.styles, self.hedit, self.split, self.tab_proto)
-        if n:
-            self.touched.add(p)
-        return n
+        if n_lab:
+            self.notes.append(f"머리 기호 없이 빈칸으로 들인 이름표 줄 {n_lab}곳의 줄머리 빈칸을 첫 줄 들여쓰기로 옮겼습니다 — "
+                              "(갑설)·(을설)처럼 같은 역할 첫 줄의 시작 자리가 자간 때문에 어긋나지 않게.")
 
     # ------------------------------------------------------------ 확인·저장
     def pages(self):
@@ -3247,7 +2554,7 @@ class Tidier:
             self.hangs_again()
             self.quote_fit()
             self.num_gaps()
-            self.one_space()
+            self._lead_starts()
             self.hang_verify()
             self.notes.insert(0, f"이 스킬의 작성 모드로 만든 문서(판 {self.made})라 작성 규칙이 맞춘 끝 줄·이름표·내어쓰기·칸·간격은 "
                                  "그대로 두고, 내어쓰기가 없는 문단(만든 뒤 더한 줄)·글자 단위 줄 나눔·빈칸만 손봤습니다 — "
@@ -3258,19 +2565,15 @@ class Tidier:
             self.labels()
             self.leading()  # 머리 자간을 같은 수준 값으로 맞춘 뒤에 — 그래야 줄머리 폭(여백)도 위아래 같은 값(○ 자리 한 줄로)
             self.cell_justify()  # 빈칸 벌어진 줄 맞춤(양쪽 맞춤 글만 봄)보다 먼저
-            self.quote_align()  # 둘째 줄 맞춤보다 먼저(양쪽 정렬이어야 머리 빈칸을 고정폭으로 바꿈)
+            self.quote_align()  # 둘째 줄 맞춤보다 먼저
             self.cell_indent()  # 줄 나눔이 바뀔 수 있어 줄 맞춤 단계보다 먼저
             self.hangs()
-            self.opener_lines()  # 빈칸 맞춤(자간 넓히기)보다 먼저 — 넓힌 뒤에는 윗줄이 차 보여 기호 앞 자리를 못 찾음(작성 모드와 같은 차례)
             self.sparse_lines()
             self.hangs_again()
             self.quote_fit()  # 둘째 줄 맞춤(내어쓰기)이 정해진 뒤 — 조문 상자 인용 글은 자간으로만
             self.short_lines()
             self.narrow_short_lines()  # 좁은 표 칸 끝 줄 두서너 자(본문 규칙을 쓰지 않던 칸 — 사용자 2026-11-15)
-            self.connector_lines()
             self.fill_broken()
-            self.harmonize()
-            self.fill_ends()  # 줄 나눔이 다 정해진 뒤에
             self.cell_middle()
             self.blank_heights()
             self.o_gaps()
@@ -3282,7 +2585,7 @@ class Tidier:
             self.cell_pads()  # 줄 높이를 줄인 뒤에 — 먼저 넣으면 줄 높이 맞춤이 여백 몫까지 줄여 두 번째 정돈에서 다시 넣음
             self.row_pages()  # 줄 높이·여백이 정해진 뒤 쪽 끝 줄 넘기기·나누기
             self.num_gaps()
-            self.one_space()
+            self._lead_starts()
             self.hang_verify()  # 맨 끝 — 빈칸 정리·폭 손질이 끝난 상태로 둘째 줄 자리를 다시 대조
         now = self.line_counts()
         grown = [p for p, k in lines0.items() if now.get(p, k) > k]
@@ -3567,7 +2870,7 @@ def main():
                     help="○ 줄에 '다음 문단과 함께'를 넣지 않음(기본은 넣음 — ○ 제목이 쪽 끝에 홀로 남지 않게)")
     ap.add_argument("--gap", type=float, help="○ 위 간격(pt)을 이 값 하나로")
     ap.add_argument("--no-breaks", action="store_true",
-                    help="본문 글의 강제 줄 바꿈(괄호·연결어 앞 등)을 없애고 새로 넣지도 않음 — 줄 바꿈 앞 줄 오른쪽이 비어 보일 때")
+                    help="본문 글의 강제 줄 바꿈(Shift+Enter)을 없앰 — 줄 바꿈 앞 줄 오른쪽이 비어 보일 때(정돈은 줄 바꿈을 새로 넣지 않음)")
     ap.add_argument("--gap-num", type=float, help="원문자 번호 문단(①②③) 위 간격(pt)을 이 값 하나로 — 사용자가 번호 묶음 사이를 띄워 달라고 할 때")
     ap.add_argument("--max-pages", type=int, help="쪽 상한(양식의 '5쪽 이내' 등) — 넘으면 ○·□ 위 간격부터 줄이고, 그래도 넘으면 분명히 알림")
     ap.add_argument("--blank-mm", type=float, help="□ 앞 빈 줄 높이가 제각각일 때 이 높이(mm)에 가장 가까운 빈 줄로 모두 맞춤")

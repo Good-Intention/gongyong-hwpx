@@ -30,84 +30,58 @@ class TableFit:
         # 어림 오차 여유: 글 폭의 2% + 0.5mm(맑은 고딕 칸이 어림과 1~2% 달라 끝에서 줄이 넘어간 실측, 2026-10-31)
         return need
 
-    def _cell_words(self, tbl, tc, where=False):
+    def _cell_words(self, tbl, tc):
         """(칸 여백 + 어림 여유, [(조각 목록, 문단 좌우 여백, 한 줄로 입력인가, 글자 수)…]) — 칸 안 줄마다.
-        조각 = (폭, 앞 빈칸 폭, 앞 경계 'space'|'dot'|'first'[, 문단 안 글자 번호]). 가운데점(·)으로 이은 긴 이름은
-        점 뒤에서도 나눌 수 있는 조각으로 본다('대구정책연구원·성과평가위원회' → 점 뒤에서 줄 바꿈, _balance_breaks)."""
-        return self._cell_margin(tbl, tc) + 150, [x for cp in cell_paras(tc) for x in self._para_pieces(cp, where)]
+        조각 = (폭, 앞 빈칸 폭, 앞 경계 'space'|'unit'|'first'). 나뉘는 자리는 빈칸뿐 — 가운데점(·)으로 이은 긴 이름은 한글이 점 뒤에서
+        스스로 나누지 않으므로 한 낱말로 센다(칸보다 길면 열을 넓히고, 그래도 안 되면 알림 — 줄 바꿈을 넣지 않음, v2.18)."""
+        return self._cell_margin(tbl, tc) + 150, [x for cp in cell_paras(tc) for x in self._para_pieces(cp)]
 
-    def _para_pieces(self, cp, where=False):
+    def _para_pieces(self, cp):
         """칸 안 문단 하나의 줄마다 (조각 목록, 문단 좌우 여백, 한 줄로 입력인가, 글자 수) — _cell_words 참고."""
         paras = []
         pp = self.st.para.get(cp.get("paraPrIDRef"), {})
         extra = pp.get("left", 0) + pp.get("right", 0) + max(0, -pp.get("intent", 0))  # 내어쓴 둘째 줄은 그만큼 좁음
-        pos = 0
         for line in split_lines(self.lay.chars(cp)):
-            pieces, cur, gap, kind, start = [], 0.0, 0.0, "first", pos
-            for k, ch in enumerate(line):
+            pieces, cur, gap, kind = [], 0.0, 0.0, "first"
+            for ch in line:
                 if ch[0] in (" ", "　"):
                     if cur:
-                        pieces.append((cur, gap, kind, start))
+                        pieces.append((cur, gap, kind))
                         cur, gap = 0.0, 0.0
                     gap += ch[1]
-                    kind, start = "space", pos + k + 1
+                    kind = "space"
                 else:
                     if not cur and kind == "space" and ch[0] in UNIT_START:
-                        kind = "unit"  # '+ 위법사항'·'⇒ 결론'처럼 뜻 단위로 시작하는 낱말 — 그 앞에서 나누면 보기 좋음
-                    if ch[0] == "(" and cur and self._long_paren(line, k):
-                        # 낱말에 붙은 긴 괄호 '단축(’25년 19분47초 기준)'은 괄호 앞에서도 나눌 수 있음(뜻 단위, 사용자 수정본 2026-11-01)
-                        pieces.append((cur, gap, kind, start))
-                        cur, gap, kind, start = 0.0, 0.0, "paren", pos + k
+                        kind = "unit"  # '+ 위법사항'·'⇒ 결론'·'(’25년 기준)'처럼 뜻 단위로 시작하는 낱말 — 그 앞에서 나뉘면 보기 좋음
                     cur += ch[1]
-                    if ch[0] in DOTS and k + 1 < len(line) and line[k + 1][0] not in (" ", "　"):
-                        pieces.append((cur, gap, kind, start))
-                        cur, gap, kind, start = 0.0, 0.0, "dot", pos + k + 1
             if cur:
-                pieces.append((cur, gap, kind, start))
-            pos += len(line) + 1
-            if not where:
-                pieces = [p[:3] for p in pieces]
+                pieces.append((cur, gap, kind))
             # '· 항목' 줄은 글자 수를 음수로 표시 — _borrow_widths가 짧은 항목이 꺾이지 않게 옆 열 폭을 빌릴 때 씀
             item = bool(DOT_ITEM_RE.match("".join(ch[0] for ch in line[:4])))
             paras.append((pieces, extra, pp.get("squeeze", False), -len(line) if item else len(line)))
         return paras
 
     @staticmethod
-    def _long_paren(line, k):
-        """line[k]의 '('부터 닫는 ')'까지 안 글자(빈칸 뺀)가 PAREN_SPLIT자 이상인가."""
-        n = 0
-        for ch in line[k + 1:]:
-            if ch[0] == ")":
-                return n >= PAREN_SPLIT
-            if ch[0] not in (" ", "　"):
-                n += 1
-        return False
-
-    @staticmethod
     def _wrap(pieces, avail):
-        """조각을 폭 avail에 나눠 쓴 (줄 수, 글자 단위로 끊긴 횟수, 가운데점 뒤에서 나눈 자리[조각],
-        새 줄이 시작된 자리[조각])."""
-        count, x, cuts, dots, breaks = 1, 0.0, 0, [], []
+        """조각을 폭 avail에 나눠 쓴 (줄 수, 글자 단위로 끊긴 횟수, 새 줄이 시작된 자리[조각])."""
+        count, x, cuts, breaks = 1, 0.0, 0, []
         for pc in pieces:
-            wd, gap, kind = pc[:3]
+            wd, gap, _ = pc
             if x and x + gap + wd > avail:
                 count, x = count + 1, wd
                 breaks.append(pc)
-                if kind in ("dot", "paren"):
-                    dots.append(pc)
             else:
                 x = x + gap + wd if x else wd
             while x > avail > 0:  # 칸보다 긴 낱말은 한글이 글자 단위로 끊음
                 count, x, cuts = count + 1, x - avail, cuts + 1
-        return count, cuts, dots, breaks
+        return count, cuts, breaks
 
     @classmethod
     def _count_lines(cls, margin, paras, w, trust_squeeze=False):
-        """칸 너비 w에서 (줄 수, 낱말 가운데서 끊긴 횟수, 가운데점 뒤에서 나눈 횟수, 짧은 글이 넘어간 줄 수).
-        한 줄 폭을 NEAR 안에서만 넘는 줄은 '한 줄로 입력'(_squeeze_near)으로 한 줄에 들어가므로 한 줄로 센다.
-        trust_squeeze: 이번에 '한 줄로 입력'을 정한 뒤의 마지막 검사에서만 그 표시를 한 줄로 믿는다(칸 너비를 정할 때는
-        믿지 않음 — 되풀이해도 같게)."""
-        total_lines, cuts, dots, short = 0, 0, 0, 0
+        """칸 너비 w에서 (줄 수, 낱말 가운데서 끊긴 횟수, 짧은 글이 넘어간 줄 수).
+        한 줄 폭을 NEAR 안에서만 넘는 줄은 자간을 줄여(_tighten_near) 한 줄에 들어가므로 한 줄로 센다.
+        trust_squeeze: 마지막 검사에서만 견본에 있던 '한 줄로 입력' 표시를 한 줄로 믿는다(칸 너비를 정할 때는 믿지 않음 — 되풀이해도 같게)."""
+        total_lines, cuts, short = 0, 0, 0
         for pieces, extra, squeeze, nchars in paras:
             if trust_squeeze and squeeze and pieces:
                 total_lines += 1
@@ -119,132 +93,32 @@ class TableFit:
             if not pieces or one <= avail * NEAR:
                 total_lines += 1
                 continue
-            count, cut, dot, _ = cls._wrap(pieces, avail)
+            count, cut, _ = cls._wrap(pieces, avail)
             total_lines += count
             cuts += cut
-            dots += len(dot)
             if 0 <= nchars <= SHORT_LEN:  # '· 항목' 줄(음수)은 _borrow_widths가 맡음
                 short += count - 1
-        return total_lines, cuts, dots, short
+        return total_lines, cuts, short
 
-    def _balance_breaks(self, tbl):
-        """칸 너비를 정한 뒤 두 줄 이상이 되는 칸 글은, 줄 수는 그대로 두고 윗줄·아랫줄 길이가 고르게 되는 자리에서
-        줄을 바꾼다(다음 줄에 두어 글자만 내려오는 것보다 균형이 맞는 것이 보기 좋음 — 사용자 원칙 2026-11-01).
-        가장 좁은 폭(같은 줄 수로 들어가는)을 찾아 그 폭으로 나눈 자리에 줄 바꿈을 넣는다 — 빈칸 자리면 빈칸을 줄 바꿈으로,
-        가운데점 자리면 점 뒤에(한글은 점 뒤에서 스스로 나누지 않고 긴 이름을 글자 단위로 끊음).
-        (고르게 나눈 문단 수, 가운데점 뒤에서 나눈 수)."""
-        balanced, dots = 0, 0
-        grid = table_grid(tbl)
-        cap = self._caption_content(tbl, grid)  # 제목 걸친 상자의 인용문(조례 조문 등)은 줄을 나누지 않고 양쪽 정렬·자간으로 끝선에(_box_justify·fit_quotes)
-        for r, c, rs, cs, tc in grid:
-            if tc is cap:
-                continue
+    def _bad_wraps(self, tbl):
+        """다음 줄로 넘어가 보기 나쁜 칸 글 목록 — 짧은 글(SHORT_LEN자 이하)이 꺾이거나, 끝 줄에 윗줄의 1/4도 안 되는 낱말만 남은 문단.
+        줄을 고르게 채워 두 줄 이상인 긴 글·'· 항목'은 괜찮다(줄 바꿈을 넣어 윗줄·아랫줄 길이를 맞추던 것은 v2.18에 없앰)."""
+        bad = []
+        for r, c, rs, cs, tc in table_grid(tbl):
+            margin, paras = self._cell_words(tbl, tc)
             w = int(tc.find(T("hp:cellSz")).get("width", "0"))
-            margin = self._cell_margin(tbl, tc) + 150
-            for cp in cell_paras(tc):
-                if self.st.para.get(cp.get("paraPrIDRef"), {}).get("align") in ("JUSTIFY", "DISTRIBUTE"):
-                    continue  # 양쪽 정렬 글(요약·개요 상자)은 줄을 고르게 나누면 낱말 사이가 벌어짐 — 줄을 채움
-                breaks = []
-                for pieces, extra, squeeze, _ in self._para_pieces(cp, where=True):
-                    avail = (w - margin - extra) / 1.02
-                    one = sum(p[0] + (p[1] if k else 0) for k, p in enumerate(pieces))
-                    if not pieces or squeeze or one <= avail * NEAR:
-                        continue
-                    avail *= CELL_SAFE  # 맑은 고딕 어림이 1~3% 모자라 꽉 찬 줄 끝 낱말이 한글에서 넘어감 — 여유를 둔 폭으로 나눔
-                    n, cut, _, brk = self._wrap(pieces, avail)
-                    unit = self._unit_break(cp, pieces, avail) if n == 2 and not cut else None
-                    if unit is not None:  # 두 줄이면 괄호·'+'·화살표 앞(뜻 단위)에서 나눔(사용자 수정본 2026-11-01)
-                        breaks.append(unit)
-                        continue
-                    if not cut and len(brk) == n - 1:
-                        brk = self._connector_down(cp, pieces, brk, avail)
-                    if not cut:  # 칸보다 긴 낱말이 없을 때만 폭을 좁혀 고르게(있으면 그 자리 그대로)
-                        lo, hi = max(p[0] for p in pieces), avail
-                        for _ in range(24):
-                            mid = (lo + hi) / 2
-                            n2, cut2, _, _ = self._wrap(pieces, mid)
-                            if n2 <= n and not cut2:
-                                hi = mid
-                            else:
-                                lo = mid
-                        brk = self._connector_down(cp, pieces, self._wrap(pieces, hi)[3], avail)
-                    breaks += brk
-                if not breaks:
+            texts = [t for cp in cell_paras(tc) for t in para_text(cp).split("\n")]
+            for k0, (pieces, extra, squeeze, nchars) in enumerate(paras):
+                avail = (w - margin - extra) / 1.02
+                if not pieces or squeeze or sum(q[0] + (q[1] if k else 0) for k, q in enumerate(pieces)) <= avail * NEAR:
                     continue
-                balanced += 1
-                dots += sum(1 for pc in breaks if pc[2] == "dot")
-                self._insert_breaks(cp, breaks)
-        return balanced, dots
-
-    def _connector_down(self, cp, pieces, brk, avail):
-        """줄 끝에 연결어·연결 기호('+'·'및'·'또는'·'='·'×')가 남으면 그 앞에서 줄을 바꿔 다음 줄 첫머리로 내린다
-        (사용자 원칙 2026-11-01 — 아래로 내리는 것이 읽기 쉬움). 내린 줄이 넘치면 그 자리는 그대로."""
-        chs = self.lay.chars(cp)
-        text = "".join(c[0] for c in chs)
-        idx = {id(pc): k for k, pc in enumerate(pieces)}
-        starts = [idx.get(id(pc), -1) for pc in brk] + [len(pieces)]
-        out = []
-        for n, pc in enumerate(brk):
-            k = idx.get(id(pc))
-            if k is None or k < 2 or len(pc) < 4:
-                out.append(pc)
-                continue
-            prev = pieces[k - 1]
-            word = text[prev[3]:pc[3]].strip()
-            line = pieces[k - 1:starts[n + 1]]
-            width = sum(q[0] + (q[1] if j else 0) for j, q in enumerate(line))
-            if word in CONNECTORS and prev[2] in ("space", "unit") and width <= avail:
-                out.append(prev)
-            else:
-                out.append(pc)
-        return out
-
-    def _unit_break(self, cp, pieces, avail):
-        """두 줄이 되는 칸 글을 뜻 단위로 나눌 자리: 빈칸 뒤 조각이 괄호·'+'·화살표로 시작하고(‘평균 대기시간 단축 /
-        (’25년 19분47초 기준)’, ‘105개 전수 점검 / + 위법사항 조치완료율’) 앞뒤가 각각 한 줄에 들어가는 자리 가운데
-        두 줄 길이가 가장 고른 곳의 조각. 없으면 None."""
-        return self._unit_split(pieces, avail)
-
-    @staticmethod
-    def _unit_split(pieces, avail):
-        """앞뒤가 각각 한 줄(avail)에 들어가는 뜻 단위 자리(조각 종류 unit·paren) 가운데 두 줄 길이가 가장 고른 조각."""
-        best = None
-        for j in range(1, len(pieces)):
-            pc = pieces[j]
-            if pc[2] not in ("unit", "paren"):
-                continue
-            a = sum(p[0] + (p[1] if k else 0) for k, p in enumerate(pieces[:j]))
-            b = sum(p[0] + (p[1] if k else 0) for k, p in enumerate(pieces[j:]))
-            if a > avail or b > avail:
-                continue
-            if best is None or abs(a - b) < best[0]:
-                best = (abs(a - b), pc)
-        return best[1] if best else None
-
-    @staticmethod
-    def _insert_breaks(cp, breaks):
-        """문단 글의 조각 시작 자리마다 줄 바꿈을 넣는다(앞 빈칸은 줄 바꿈으로 바꿈). 조각 = _para_pieces(where=True) 꼴."""
-        runs = para_runs(cp)
-        texts = [list(run_text(r)) for r in runs]
-        where = [(ri, li) for ri, t in enumerate(texts) for li in range(len(t))]
-        flat = [ch for t in texts for ch in t]
-        changed = set()
-        for pc in sorted(breaks, key=lambda p: p[3], reverse=True):
-            b = pc[3]
-            a = b
-            while a > 0 and flat[a - 1] in (" ", "　"):
-                a -= 1
-            rb, lb = where[b]
-            for g in range(b - 1, a - 1, -1):  # 앞 빈칸 지우기(같은 조각 안에서 뒤에서부터)
-                ri, li = where[g]
-                del texts[ri][li]
-                changed.add(ri)
-                if ri == rb:
-                    lb -= 1
-            texts[rb].insert(lb, "\n")
-            changed.add(rb)
-        for ri in changed:
-            set_run_text(runs[ri], "".join(texts[ri]))
+                n, cut, brk = self._wrap(pieces, avail)
+                if cut or not brk:
+                    continue  # 낱말 가운데 끊김은 따로 알림(칸보다 긴 낱말)
+                last = pieces[next(k for k, q in enumerate(pieces) if q is brk[-1]):]
+                if 0 <= nchars <= SHORT_LEN or sum(q[0] + (q[1] if k else 0) for k, q in enumerate(last)) < avail * SHORT_LAST:
+                    bad.append(" ".join(texts[k0].split()) if k0 < len(texts) else "")
+        return bad
 
     def _balance_widths(self, tbl, grid, n, total):
         """내용이 표 폭보다 길 때 칸 너비를 정한다: 표 전체 줄 수(줄마다 가장 많은 칸의 줄 수의 합)가 가장 적게.
@@ -257,7 +131,7 @@ class TableFit:
         cache = {}
 
         def lines(k, w):
-            """_count_lines 값(줄 수, 끊김, 가운데점 나눔, 짧은 글 넘김)."""
+            """_count_lines 값(줄 수, 끊김, 짧은 글 넘김)."""
             key = (k, int(w // 50))
             if key not in cache:
                 cache[key] = self._count_lines(cells[k][2], cells[k][3], w)
@@ -266,17 +140,16 @@ class TableFit:
         def score(ws):
             """(표 높이에 해당하는 줄 수 + 낱말 끊김 벌점, 모든 칸 줄 수). 낱말이 글자 단위로 끊기면 세로로 쌓여 보기 나쁨
             (사용자 원칙: 단어로 끊기) — 끊김 하나를 줄 CUT_COST개로 친다."""
-            rows, all_lines, extra, cuts, dots, short = {}, 0, 0, 0, 0, 0
+            rows, all_lines, extra, cuts, short = {}, 0, 0, 0, 0
             for k, (r, c, _, paras) in enumerate(cells):
-                l, cut, dot, sh = lines(k, ws[c])
+                l, cut, sh = lines(k, ws[c])
                 rows[r] = max(rows.get(r, 0), l)
                 all_lines += l
                 extra += l - len(paras)
                 cuts += cut
-                dots += dot
                 short += sh
             return (sum(v * (HEAD_COST if r in heads else 1) for r, v in rows.items()) + CELL_COST * extra
-                    + SHORT_COST * short + CUT_COST * cuts + DOT_COST * dots, all_lines)
+                    + SHORT_COST * short + CUT_COST * cuts, all_lines)
 
         mins = [self._cell_margin(tbl, grid[0][4]) + 600] * n  # 아주 짧은 칸도 여백 + 약 2mm
         for r, c, margin, paras in cells:
@@ -369,12 +242,7 @@ class TableFit:
             if not tight:
                 continue
             for cp in cell_paras(tc):
-                for r in para_runs(cp):
-                    if r.find(T("hp:t")) is None:
-                        continue
-                    cid = r.get("charPrIDRef")
-                    sp = self.st.char.get(cid, {}).get("spacing", 0)
-                    r.set("charPrIDRef", self.b.hedit.char_spacing(cid, max(-50, sp + TIGHT_SP)))
+                self.set_delta(cp, TIGHT_SP)
         return 1
 
     def _borrow_cells(self, tbl):
@@ -387,6 +255,10 @@ class TableFit:
         if n < 2 or any(rs > 1 or cs > 1 for _, _, rs, cs, _ in grid):
             return None
         cells = [(r, c, tc) + self._cell_words(tbl, tc) for r, c, rs, cs, tc in grid]
+        # 이미 자간을 줄여 더 줄이면 하한(FLOOR)을 넘는 칸은 자간을 또 줄이는 셈에서 뺀다(두 번째 적용 때 -18 위에 -9가 겹쳐 -27%였음)
+        self.tight_full = {tc for _, _, tc, _, _ in cells
+                           if any(self.st.char.get(r.get("charPrIDRef"), {}).get("spacing", 0) + TIGHT_SP < FLOOR
+                                  for cp in cell_paras(tc) for r in para_runs(cp) if run_text(r).strip())}
         heads = {r for r, c, rs, cs, tc in grid if tc.get("header") == "1"}
         return grid, n, cells, heads
 
@@ -402,10 +274,10 @@ class TableFit:
                 if not pieces or one <= avail * (NEAR if f == 1.0 else 1.0):  # '한 줄로 입력' 표시는 세지 않음(_count_lines와 같게)
                     lines += 1
                     continue
-                cnt, cut, _, _ = self._wrap(pieces, avail)
+                cnt, cut, brk = self._wrap(pieces, avail)
                 lines += cnt + CUT_COST * cut
                 # '· 항목'이 꺾이면 나쁨(뜻 단위 자리 — 괄호·'+' 앞 — 에서 두 줄로 나뉘면 괜찮음), 짧은 값('확보 추정')이 꺾여도 나쁨
-                if nchars < 0 and not (cnt == 2 and not cut and self._unit_split(pieces, avail) is not None):
+                if nchars < 0 and not (cnt == 2 and not cut and brk[0][2] == "unit"):
                     bad += 1
                 elif 0 <= nchars <= SHORT_LEN:
                     bad += 1
@@ -414,12 +286,12 @@ class TableFit:
         rows, bad, tight, total, how = {}, 0, 0, 0, {}
         for r, c, tc, margin, paras in cells:
             plain = cell(margin, paras, ws[c], 1.0)
-            tighter = cell(margin, paras, ws[c], TIGHT)
-            use = tighter if tighter[:2] < plain[:2] else plain  # 줄 수가 같아도 꺾인 항목이 줄면 자간을 조금 줄임
-            how[tc] = use is tighter
+            tighter = plain if tc in self.tight_full else cell(margin, paras, ws[c], TIGHT)
+            use = tighter if tighter < plain else plain  # 줄 수가 같아도 꺾인 항목이 줄면 자간을 조금 줄임
+            how[tc] = use is not plain
             rows[r] = max(rows.get(r, 0), use[0])
             bad += use[1]
-            tight += use is tighter
+            tight += use is not plain
             total += use[0]
         return (sum(v * (HEAD_COST if r in heads else 1) for r, v in rows.items()), bad, total, tight), how
 
@@ -468,21 +340,20 @@ class TableFit:
     def _table_score(self, tbl, grid, ws=None, scale=1.0, trust_squeeze=False):
         """다음 줄로 넘어가는 줄 수 + 낱말 끊김 벌점. 줄마다 (가장 많은 칸의 줄 수 − 칸 안 문단 수가 가장 많은 칸의
         문단 수) — 칸에 일부러 나눠 쓴 줄(\\n)은 넘어간 것으로 치지 않는다. ws가 없으면 지금 칸 너비 × scale."""
-        rows, base, cuts, dots, extra, short = {}, {}, 0, 0, 0, 0
+        rows, base, cuts, extra, short = {}, {}, 0, 0, 0
         heads = {r for r, c, rs, cs, tc in grid if tc.get("header") == "1"}
         for r, c, rs, cs, tc in grid:
             w = sum(ws[c:c + cs]) if ws else int(tc.find(T("hp:cellSz")).get("width", "0")) * scale
             margin, paras = self._cell_words(tbl, tc)
-            lines, cut, dot, sh = self._count_lines(margin, paras, w, trust_squeeze)
+            lines, cut, sh = self._count_lines(margin, paras, w, trust_squeeze)
             if rs == 1:
                 rows[r] = max(rows.get(r, 1), lines)
                 base[r] = max(base.get(r, 1), len(paras))
             cuts += cut
-            dots += dot
             extra += lines - len(paras)
             short += sh
         return (sum((rows[r] - base[r]) * (HEAD_COST if r in heads else 1) for r in rows) + CELL_COST * extra
-                + SHORT_COST * short + CUT_COST * cuts + DOT_COST * dots)
+                + SHORT_COST * short + CUT_COST * cuts)
 
     @staticmethod
     def _is_data_table(tbl):
@@ -683,26 +554,9 @@ class TableFit:
                         n += 1
         return n
 
-    def _bind_parens(self, tbl):
-        """칸 글의 짧은 괄호 '(공통 0.5)'·'(가점 0.3)' 안 빈칸은 묶음 빈칸으로 — 괄호 가운데서 줄이 꺾이지 않고
-        필요하면 괄호 앞에서 통째로 넘어가게(뜻 단위, 사용자 수정본 2026-11-01). 바꾼 조각 수."""
-        n = 0
-        for tc in tbl.iter(T("hp:tc")):
-            for cp in cell_paras(tc):
-                for r in para_runs(cp):
-                    t = run_text(r)
-                    if "(" not in t or len(r) != 1:
-                        continue
-                    new = PAREN_RE.sub(lambda m: m.group(0).replace(" ", "⍽")
-                                       if len(m.group(1).replace(" ", "")) <= PAREN_BIND else m.group(0), t)
-                    if new != t:
-                        set_run_text(r, new, self.b.tab_proto)
-                        n += 1
-        return n
-
-    def _squeeze_near(self, tbl):
-        """칸 너비를 정한 뒤, 쓸 수 있는 폭을 NEAR 안에서만 넘는 칸 글은 '한 줄로 입력'으로(다음 줄로 내리지 않게).
-        '항목 : 내용' 줄은 쌍점 뒤 글만 자간을 줄인다(_colon_tighten). (한 줄로 입력한 수, 쌍점 뒤만 줄인 수)."""
+    def _tighten_near(self, tbl):
+        """칸 너비를 정한 뒤, 쓸 수 있는 폭을 NEAR 안에서만 넘는 칸 글은 자간을 줄여 한 줄에(다음 줄로 내리지 않게). '한 줄로 입력'(SQUEEZE)은
+        쓰지 않는다 — 사람이 그 칸에 글을 더 쓰면 줄이 넘어가지 않고 글자만 찌그러짐(v2.18). (문단 자간을 줄인 수, 칸 통째 줄인 수)."""
         if int(tbl.get("rowCnt", "1")) < 2 or int(tbl.get("colCnt", "1")) < 2:
             return 0, 0
         done = colon = 0
@@ -716,42 +570,23 @@ class TableFit:
                 avail = (w - margin - pp.get("left", 0) - pp.get("right", 0)) / 1.02
                 need = max((sum(ch[1] for ch in line) for line in split_lines(self.lay.chars(cp))), default=0)
                 if avail * 0.97 < need <= avail * NEAR:  # 어림이 1~3% 모자랄 수 있어(맑은 고딕 굵게) 거의 꽉 찬 칸도
-                    if self._colon_tighten(cp, avail):
-                        colon += 1
-                        continue
-                    cp.set("paraPrIDRef", self.b.hedit.para_squeeze(cp.get("paraPrIDRef")))
-                    done += 1
+                    how = self._cell_tighten(tc, cp, avail)
+                    colon += how == "칸"
+                    done += how == "문단"
         return done, colon
 
-    def _colon_tighten(self, cp, avail):
-        """'항목 : 내용' 줄을 '한 줄로 입력'으로 누르면 항목명·쌍점까지 좁아져 위아래 줄과 쌍점이 어긋난다(사용자 지적
-        2026-11-02 — 쌍점 뒤 글자 간격을 줄여 위아래 선을 맞출 것). 항목명·쌍점은 그대로 두고 쌍점 뒤 글만 자간을
-        줄여(FLOOR까지) 한 줄에 넣어 본다. 넣었으면 True, 안 되면 False(그때는 지금처럼 한 줄로 입력)."""
-        if not label_colon(para_text(cp)) or not self.checked(cp):
-            return False
-        self._split_head(cp)
+    def _cell_tighten(self, tc, cp, avail):
+        """조금 넘치는 칸 글 문단 하나의 자간을 통째로 줄여(FLOOR까지) 한 줄에 넣는다. '항목 : 내용' 줄이면 그 줄만 좁혔을 때 위아래 줄과
+        쌍점이 어긋나므로(사용자 지적 2026-11-02) 그 칸의 글 전체에 같은 자간을 준다. 돌려주는 것: "칸"·"문단"(줄인 범위), 안 되면 ""."""
+        whole = label_colon(para_text(cp))
+        paras = [q for q in cell_paras(tc) if para_text(q).strip()] if whole else [cp]
         for d in range(-1, FLOOR - 1, -1):
             chs = self.lay.chars(cp, delta=d, floor=FLOOR)
             if max((sum(ch[1] for ch in line) for line in split_lines(chs)), default=0) <= avail * 0.97:
-                self.set_delta(cp, d)  # 머리(기호·항목명·쌍점)는 그대로, 쌍점 뒤 조각만
-                return True
-        return False
-
-    def _split_head(self, p):
-        """머리(기호·항목명·쌍점)와 내용이 한 조각에 들어 있으면(표 칸 글은 대개 한 조각) 머리 끝에서 조각을 둘로
-        나눈다 — 자간은 조각 단위로 주므로, 나눠야 쌍점 뒤 내용에만 줄 수 있다. 보이는 글·모양은 그대로."""
-        head = head_length(para_text(p))
-        pos = 0
-        for r in para_runs(p):
-            t = run_text(r)
-            if r.find(T("hp:t")) is not None and len(r) == 1 and pos < head < pos + len(t):
-                parent = r.getparent()
-                at = list(parent).index(r)
-                parent.insert(at, self.b._mk(r, t[:head - pos]))
-                parent.insert(at + 1, self.b._mk(r, t[head - pos:]))
-                parent.remove(r)
-                return
-            pos += len(t)
+                for q in paras:
+                    self.set_delta(q, d)
+                return "칸" if whole else "문단"
+        return ""
 
     @staticmethod
     def _caption_content(tbl, grid):
@@ -850,9 +685,8 @@ class TableFit:
         """표 바로 뒤 글 문단과 표 사이를 표 바깥 여백 아래로 띄운다. 글자처럼 취급하지 않은 표 바로 뒤에서는 한글이
         문단 위 간격을 쓰지 않아(실측) 다음 글이 표 아랫선에 붙는다.
         - ※·* 설명: NOTE_GAP(2mm — 표에 딸린 설명이라 가깝게)
-        - ○·- 등 글(사용자 지적 2026-11-04 '표 밑에 동그라미가 그대로 붙는 현상 제거'): 글 뒤에 올 때와 같은 간격 =
-          그 문단의 위 간격 + 줄 간격 여분(한글은 줄 간격 여분을 앞 줄 아래에 붙임 — 표에는 그 여분이 없음)
-        쪽 맨 위에서 시작하는 글(쪽 나눔)·표 위 기준·단위 줄·빈 줄·도표(따로 6mm)는 그대로. 띄웠으면 1(※)·2(글), 아니면 0."""
+        - ○·- 등 글: 같은 2mm(글과 표 사이는 작성 모드가 좁은 빈 줄로 띄움 — build_rules.gap_lines)
+        쪽 맨 위에서 시작하는 글(쪽 나눔)·표 위 기준·단위 줄·도표는 그대로. 띄웠으면 1(※)·2(글)·3(빈 줄), 아니면 0."""
         nxt = p.getnext()
         while nxt is not None and nxt.tag != T("hp:p"):
             nxt = nxt.getnext()
@@ -884,10 +718,7 @@ class TableFit:
             if (UNIT_RE.match(text) or tbl in self.b.flow_tables
                     or (pos is not None and pos.get("treatAsChar") == "1")):
                 return 0
-            pp = self.st.para.get(nxt.get("paraPrIDRef"), {})
-            size = max((self.st.char.get(r.get("charPrIDRef"), {}).get("size", 10) * 100 for r in para_runs(nxt)
-                        if run_text(r).strip()), default=1000)
-            kind, gap = 2, max(NOTE_GAP, pp.get("prev", 0) + max(0.0, self.lay.line_pitch(nxt, size) - size))
+            kind, gap = 2, NOTE_GAP
         if int(om.get("bottom", "0")) >= gap - 1:
             return 0
         om.set("bottom", str(int(round(gap))))
@@ -934,7 +765,7 @@ class TableFit:
 
     def _fit_title(self, p, tbl, size):
         """표 위 ■ 제목 줄(기준·단위 줄 위, 사용자 원칙 2026-11-04 — '이 표는 제목이 없군요 앞으로는 ■ 네모로 제목을'):
-        표 머리 칸 글꼴(맑은 고딕 굵게)로 표 글자보다 1pt 크게, 왼쪽 정렬, 위 6pt, 줄 간격 TITLE_LINE(단위 줄이 제목 쪽으로 붙음 —
+        표 머리 칸 글꼴(맑은 고딕 굵게)로 표 글자보다 1pt 크게, 왼쪽 정렬, 줄 간격 TITLE_LINE(단위 줄이 제목 쪽으로 붙음 —
         사용자 '단위높이를 살짝 줄이면', '70-80%'). 제목이 길어 오른쪽 끝 단위와 부딪힐 만하면 그 줄만 100%. 맞췄으면 1."""
         prev = p.getprevious()
         while prev is not None and (prev.tag != T("hp:p") or (not para_tables(prev) and UNIT_RE.match(para_text(prev)))):
@@ -966,19 +797,14 @@ class TableFit:
         if title_w > width:
             self.long_titles.append(para_text(prev).lstrip(" ■")[:14])
         if not has_unit:
-            line = None  # 단위 줄이 없으면 줄 간격을 줄이지 않는다 — 표 윗선이 제목 글자 아래를 가림(한글 실측 2026-11-04)
+            line = TITLE_ALONE_LINE  # 단위 줄이 없으면 줄 간격을 줄이지 않는다 — 표 윗선이 제목 글자 아래를 가림(한글 실측 2026-11-04)
         else:
             line = TITLE_LINE if title_w + unit_w + 3 * HWPUNIT_PER_MM <= width else 100
         pid = self.b.hedit.para_align(prev.get("paraPrIDRef"), "LEFT")
-        above = prev.getprevious()
-        while above is not None and above.tag != T("hp:p"):
-            above = above.getprevious()
-        tight = (above is not None and not para_tables(above) and para_text(above).strip()
-                 and prev.get("pageBreak") != "1")  # 바로 위가 글 줄 — 제목이 글에 붙지 않게 조금 더 띄움
-        pid = self.b.hedit.para_margin(pid, "prev", TITLE_PREV_TEXT if tight else TITLE_PREV)
-        if not has_unit:
-            pid = self.b.hedit.para_margin(pid, "next", TITLE_NEXT)  # 단위 줄이 없으면 표에 너무 붙지 않게
-        prev.set("paraPrIDRef", self.b.hedit.para_line(pid, line) if line else pid)
+        for key in ("prev", "next"):  # 위는 빈 줄로(build_rules.gap_lines), 아래는 줄 간격으로 띄움
+            if self.st.para.get(pid, {}).get(key, 0):
+                pid = self.b.hedit.para_margin(pid, key, 0)
+        prev.set("paraPrIDRef", self.b.hedit.para_line(pid, line))
         return 1
 
     def _figure_cells(self, tbl):
@@ -1071,9 +897,9 @@ class TableFit:
         다듬기의 고정점이 되게, 2026-11-04): 칸 여백 원본은 그대로 두고, 알림은 마지막 상태로 본 '남은 칸'만 다시 적는다.
         inner: 칸 안 표 [(표가 든 칸 문단, 표, 쓸 수 있는 폭)] — 본문 표 규칙을 그대로 걸되, 표 글자 크기(보고글 −1pt — 양식 칸 채우기 규칙)·
         칸 위아래 여백(정돈이 1mm — 사용자 결정)·쪽 경계 나눔(칸 안 표는 글자처럼 취급)·그림·상자 손질은 빼고(양옆 여백은 본문 표와 같게)."""
-        edge, cols, squeezed, wraps, near, units, notes, captions, boxes_left, images = 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        edge, cols, wraps, near, units, notes, captions, boxes_left, images = 0, 0, 0, 0, 0, 0, 0, 0, 0
         colon_tight = 0
-        shrunk, left, cut_words, dot_breaks, bullets, balanced, note_font = [], [], [], 0, 0, 0, 0
+        shrunk, left, cut_words, bullets, note_font = [], [], [], 0, 0
         name_joined, desc_dots, three_info, borrowed, padded = 0, 0, [], 0, 0
         text_gaps = titles = figures = box_blanks = 0
         self.long_titles = []
@@ -1102,7 +928,6 @@ class TableFit:
                 if not is_inner:
                     figures += self._figure_sides(tbl)
                 self._tight_dates(tbl)
-                self._bind_parens(tbl)
                 j, u, th = self._dot_columns(tbl)
                 name_joined, desc_dots = name_joined + j, desc_dots + u
                 three_info += th
@@ -1177,14 +1002,6 @@ class TableFit:
                                 if right:  # 금액·수량은 오른쪽 정렬, 오른쪽 끝에 약간 띄움(사용자 원칙 2026-11-01·2026-11-05)
                                     pid = self.b.hedit.para_margin(pid, "right", MONEY_PAD)
                                 cp.set("paraPrIDRef", pid)
-                for _, _, _, _, tc in grid:
-                    for cp in cell_paras(tc):
-                        t = para_text(cp).strip()
-                        if t and len(t) <= 15 and (NUMERIC_RE.match(t) or DATE_RE.match(t)):
-                            new_pid = self.b.hedit.para_squeeze(cp.get("paraPrIDRef"))
-                            if new_pid != cp.get("paraPrIDRef"):
-                                cp.set("paraPrIDRef", new_pid)
-                                squeezed += 1
                 if self._borrow_widths(tbl):
                     borrowed += 1
                     self._bullet_cells(tbl)  # 자간을 줄인 칸의 '· ' 폭이 달라졌으니 둘째 줄 들여쓰기를 다시 잼
@@ -1199,7 +1016,7 @@ class TableFit:
                         self._set_widths(tbl, grid2, new2, total)
                         if self._borrow_widths(tbl):
                             self._bullet_cells(tbl)
-                n_near, n_colon = self._squeeze_near(tbl)
+                n_near, n_colon = self._tighten_near(tbl)
                 near += n_near
                 colon_tight += n_colon
                 for r, c, rs, cs, tc in table_grid(tbl):
@@ -1207,14 +1024,10 @@ class TableFit:
                     if self._count_lines(margin, words, int(tc.find(T("hp:cellSz")).get("width", "0")), True)[1]:
                         long = max((w for cp in cell_paras(tc) for w in para_text(cp).split()), key=len, default="")
                         cut_words.append(long[:14])
-                if self._is_data_table(tbl) and self._table_score(tbl, table_grid(tbl), trust_squeeze=True) > 0:
-                    head = next((para_text(cp).strip() for cp in cell_paras(table_grid(tbl)[0][4])), "")
-                    left.append(f"{head[:8]}…({self._main_size(tbl)}pt)")
-                bal, dot = self._balance_breaks(tbl)
-                balanced += bal
-                dot_breaks += dot
+                if self._is_data_table(tbl):
+                    left += self._bad_wraps(tbl)
                 if not is_inner:
-                    boxes_left += self._box_justify(tbl, table_grid(tbl))  # 줄 균형(가운데·왼쪽 정렬 글만, 인용 칸은 뺌) 뒤에
+                    boxes_left += self._box_justify(tbl, table_grid(tbl))
                 units += self._fit_unit(p, self._main_size(tbl))
                 titles += self._fit_title(p, tbl, self._main_size(tbl))
                 g = self._note_gap(p, tbl, inner=is_inner)
@@ -1226,13 +1039,8 @@ class TableFit:
             self.notes.append(fix_note(f"표 제목이 한 줄을 넘습니다 — {len(self.long_titles)}개(" + ", ".join(f"‘{t}…’" for t in self.long_titles[:3])
                               + "): ■ 제목은 표 폭 안 한 줄로 줄이세요(기준일·출처는 단위 줄이나 표 아래 ※로).", "table_title"))
         if again:  # 두 번째 적용: 한 일은 첫 번째 알림에 있고, '남은 칸' 알림만 마지막 상태로 바꿔 적는다
-            self.notes[:] = [m for m in self.notes if "다음 줄로 넘어가는 칸이 남았습니다" not in m and "칸보다 긴 낱말" not in m]
-            if left:  # (한 장에 넣으려고 표 글자를 줄인 것은 fit_long_tables가 알림)
-                self.notes.append(fix_note(f"표 {len(left)}개는 다음 줄로 넘어가는 칸이 남았습니다(표 글자는 본문보다 {TABLE_BODY_GAP}pt 작게 "
-                                  "그대로) — 칸 글을 줄이거나 칸을 합치면 한 줄로 들어갑니다: " + ", ".join(f"‘{t}’" for t in left)))
-            if cut_words:
-                self.notes.append(fix_note(f"칸보다 긴 낱말 {len(cut_words)}개는 한글이 글자 단위로 끊습니다(단어로 끊기 어긋남) — "
-                                  "띄어 쓸 수 있는 말이면 띄우거나 줄이세요: " + ", ".join(f"‘{w}’" for w in cut_words)))
+            self.notes[:] = [m for m in self.notes if "짧은 말만 다음 줄로 넘어간 칸 글" not in m and "칸보다 긴 낱말" not in m]
+            self._left_notes(left, cut_words)  # (한 장에 넣으려고 표 글자를 줄인 것은 fit_long_tables가 알림)
             return
         msg = []
         if edge:
@@ -1245,18 +1053,12 @@ class TableFit:
         if wraps:
             msg.append(f"표 {wraps}개는 내용이 표 폭보다 길어 표 전체 줄 수가 가장 적게 칸 너비를 나눴습니다")
         if near:
-            msg.append(f"칸 글이 조금(10% 안) 넘치는 {near}곳은 한 줄로 입력(한글이 글자 간격을 줄여 한 줄에)으로 했습니다")
+            msg.append(f"칸 글이 조금(10% 안) 넘치는 {near}곳은 그 문단 자간을 줄여 한 줄에 넣었습니다")
         if colon_tight:
-            msg.append(f"칸 글이 조금 넘치는 '항목 : 내용' 줄 {colon_tight}곳은 쌍점 뒤 글만 자간을 줄여 한 줄에 넣었습니다"
+            msg.append(f"칸 글이 조금 넘치는 '항목 : 내용' 줄 {colon_tight}곳은 그 칸 글 전체 자간을 줄여 한 줄에 넣었습니다"
                        "(항목명·쌍점 자리는 위아래 줄과 같게)")
-        if squeezed:
-            msg.append(f"숫자 칸 {squeezed}곳은 넘칠 때 한글이 자간을 줄이도록(한 줄로 입력) 했습니다")
         if bullets:
             msg.append(f"칸 안 글머리표 줄(· 항목) {bullets}개는 왼쪽 정렬·왼쪽 약간 띄움·둘째 줄을 기호 뒤 글에 맞췄습니다")
-        if balanced:
-            msg.append(f"두 줄 이상인 칸 글 {balanced}곳은 윗줄·아랫줄 길이가 고르게 줄을 나눴습니다")
-        if dot_breaks:
-            msg.append(f"칸보다 긴 가운데점 이름 {dot_breaks}곳은 점(·) 뒤에서 줄을 나눴습니다(글자 단위로 끊기지 않게)")
         if units:
             msg.append(f"표 위 기준·단위 줄 {units}개를 표 글자보다 {UNIT_GAP}pt 작게 맞췄습니다")
         if captions:
@@ -1274,7 +1076,7 @@ class TableFit:
         if figures:
             msg.append(f"그래프 상자(그림 칸이 든 한 열 표) {figures}개는 양옆에 선을 둘렀습니다")
         if text_gaps:
-            msg.append(f"표 바로 밑에 ○·- 글이 붙던 표 {text_gaps}개는 표 아래를 글 사이 간격만큼 띄웠습니다")
+            msg.append(f"표 바로 밑에 ○·- 글이 붙던 표 {text_gaps}개는 표 아래를 {NOTE_GAP / HWPUNIT_PER_MM:.1f}mm 띄웠습니다")
         if note_font:
             msg.append(f"표 바로 밑 ※ {note_font}줄은 표 글꼴로, 표 글자보다 {NOTE_SMALLER}pt 작게 맞췄습니다")
         if padded:
@@ -1291,12 +1093,17 @@ class TableFit:
                               "따로 열로 두세요(배점은 '지표(배점)'처럼 이름 뒤 괄호로)."))
         if msg:
             self.notes.append("; ".join(msg) + ".")
+        self._left_notes(left, cut_words)
+
+    def _left_notes(self, left, cut_words):
+        """글을 고쳐야 풀리는 칸(_bad_wraps 글 목록·칸보다 긴 낱말) 알림 — 어느 칸인지 글로 밝힌다."""
         if left:
-            self.notes.append(fix_note(f"표 {len(left)}개는 다음 줄로 넘어가는 칸이 남았습니다(표 글자는 본문보다 {TABLE_BODY_GAP}pt 작게 "
-                              "그대로) — 칸 글을 줄이거나 칸을 합치면 한 줄로 들어갑니다: " + ", ".join(f"‘{t}’" for t in left)))
+            self.notes.append(fix_note(f"짧은 말만 다음 줄로 넘어간 칸 글 {len(left)}곳 — 그 칸 글을 몇 자 줄이거나 칸을 합치세요(표 글자 크기는 그대로): "
+                              + ", ".join(f"‘{t[:22]}{'…' if len(t) > 22 else ''}’" for t in left[:8])
+                              + (f" 외 {len(left) - 8}곳" if len(left) > 8 else "")))
         if cut_words:
             self.notes.append(fix_note(f"칸보다 긴 낱말 {len(cut_words)}개는 한글이 글자 단위로 끊습니다(단어로 끊기 어긋남) — "
-                              "띄어 쓸 수 있는 말이면 띄우거나 줄이세요: " + ", ".join(f"‘{w}’" for w in cut_words)))
+                              "띄어 쓸 수 있는 말이면 띄우거나(가운데점으로 이은 이름은 쉼표로) 줄이세요: " + ", ".join(f"‘{w}’" for w in cut_words)))
 
     def _narrow_cells(self, tbl, grid, total):
         """칸 안 여백 + 1mm보다 좁은 칸은 한글이 넓혀 표가 튀어나온다 — 너비를 어느 길로 정했든 마지막에 잰다(옛 판은 너비를 다시 나눌 때만 재서

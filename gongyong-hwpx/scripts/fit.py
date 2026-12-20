@@ -19,7 +19,7 @@ class Fitter(LineFit, TableFit, PageFit):
         self.body_w = pg["body_width"] * HWPUNIT_PER_MM
         self.body_h = (pg["height"] - pg["top"] - pg["bottom"] - pg["header"] - pg["footer"]) * HWPUNIT_PER_MM
         self.forced = set()  # force_breaks가 쪽 나눔을 넣은 문단(묶음째 다음 쪽으로 넘김)
-        self.min_line, self.line_cap = MIN_LINE, LINE_CAP  # 쪽 맞춤 줄 간격 하한·상한(계획 line_pct면 둘 다 그 값)
+        self.min_line = MIN_LINE  # 쪽 맞춤 줄 간격 하한
         self.notes = []
 
     def paras(self):
@@ -63,119 +63,19 @@ class Fitter(LineFit, TableFit, PageFit):
                         out.append((cp, w))
         return out
 
-    def summary_paras(self):
-        """요약 상자(제목 상자 뒤 첫 한 칸 상자) 안 문단 — 줄 바꿈을 넣지 않는 곳(style-guide). 없으면 빈 묶음."""
-        paras = self.paras()
-        start = cover_end(paras) or 0
-        one = lambda p: bool(para_tables(p)) and para_tables(p)[0].get("rowCnt") == "1" and para_tables(p)[0].get("colCnt") == "1"  # noqa: E731
-        title = next((i for i, p in enumerate(paras[start:], start) if one(p)), None)
-        if title is None:
-            return set()
-        box = next((p for p in paras[title + 1:title + 6] if one(p)), None)
-        return set(cell_paras(table_grid(para_tables(box)[0])[0][4])) if box is not None else set()
-
     # ------------------------------------------------------------ 표지
-    def pull_corners(self):
-        """머리 기호(○ - □ …)·괄호 이름표·'항목 : ' 바로 뒤 내용이 여는 낫표(「 『)면, 휴먼명조에서는 표시가 칸 오른쪽에 찍혀
-        (왼쪽 반 칸이 빔) 첫 줄만 반 칸 들어가 보이고 아랫줄(내어쓰기)·옆 ○ 줄과 끝선이 안 맞는다(사용자 지적 2026-11-03:
-        '꺽쇠 줄은 한 칸 앞으로 당기고 아랫줄은 그대로'). 낫표 앞 빈칸(고정폭 빈칸)과 그 앞 한 글자(머리 기호, 이름표의 닫는
-        괄호, 쌍점)의 자간을 줄여(-50%까지) 낫표 표시가 보통 글자 첫 획 자리에 오게 당긴다. 아랫줄 내어쓰기는 그대로 둔다.
-        - 내어쓰기를 글자 폭으로 다시 재는 단계들이 앞에 있으므로 맞춤이 모두 끝난 뒤 마지막에 한다.
-        - 첫 줄이 넓어져 줄 나눔이 바뀌는 문단은 건드리지 않는다(쪽 맞춤 결과를 지킴).
-        - 이어지는 줄이 낫표로 시작하면 그 줄은 당길 수 없다(줄 첫머리는 내어쓰기 자리) — 알린다."""
-        pulled = skipped = 0
-        lead = []
-        for p, box_w in self.text_boxes():
-            text = para_text(p)
-            pre, mark, _ = split_marker(text)
-            k = next((x for x in (label_content(text), len(pre) if mark else 0, label_colon(text))
-                      if 0 < x < len(text) and text[x] in "「『"), 0)
-            if not k or not self.checked(p):
-                continue
-            runs = []  # 글자 위치마다 (조각, 글자 모양 번호)
-            for r in para_runs(p):
-                if r.find(T("hp:tbl")) is None:
-                    runs += [(r, r.get("charPrIDRef"))] * len(run_text(r))
-            c = self.st.char.get(runs[k][1], {})
-            ink = CORNER_INK.get(c.get("font"), {}).get(text[k])
-            if ink is None:
-                continue
-            chs = self.lay.chars(p)
-
-            def w0(i):
-                sp = self.st.char.get(runs[i][1], {}).get("spacing", 0)
-                return chs[i][1] / (1 + sp / 100) if sp > -100 else 0
-
-            need = (ink - KO_INK) * w0(k)
-            j = k
-            while j > 0 and text[j - 1] in " ⎵⍽":
-                j -= 1
-            # 이미 당긴 머리 기호 문단은 건너뜀(되풀이해도 같게, 2026-11-04): ○·-·□ 뒤 고정폭 빈칸은 낫표 붙이기·줄 맞춤이
-            # 건드리지 않으므로 그 자간이 하한이면 이 단계가 당긴 것 — 다시 당기면 머리 기호 자간만 더 줄어 낫표가 튀어나옴.
-            # 이름표 ')'·쌍점 꼴은 첫 번에 남는 폭을 다 써서 되풀이해도 그대로(쌍점 꼴 빈칸은 낫표 붙이기가 이미 -50%로 둠)
-            if mark and k == len(pre) and any(text[i] == "⎵" and self.st.char.get(runs[i][1], {}).get("spacing", 0) <= CORNER_FLOOR
-                                              for i in range(j, k)):
-                continue
-            order = list(range(j, k)) + ([j - 1] if j > 0 and text[j - 1] not in "\n\t" else [])
-            new = {}  # 글자 위치 → 새 자간
-            for i in order:
-                if need <= 0:
-                    break
-                base = self.st.char.get(runs[i][1], {}).get("spacing", 0)
-                full = w0(i)
-                room = full * (base - CORNER_FLOOR) / 100
-                if full <= 0 or room <= 0:
-                    continue
-                take = min(room, need)
-                new[i] = max(CORNER_FLOOR, round(base - 100 * take / full))
-                need -= take
-            if not new:
-                continue
-            pp = self.st.para.get(p.get("paraPrIDRef"), {})
-            first, rest = self.lay.widths(p, box_w)
-
-            def breaks(cs):
-                if pp.get("squeeze"):
-                    return [(s, e) for s, e, *_ in self.lay.wrap(cs, 1e12, 1e12)]
-                return [(s, e) for s, e, *_ in self.lay.wrap(cs, first, rest, pp.get("condense", 0))]
-
-            sim = list(chs)
-            for i, sp in new.items():
-                sim[i] = (sim[i][0], w0(i) * (1 + sp / 100)) + tuple(sim[i][2:])
-            lines = breaks(chs)
-            if breaks(sim) != lines:
-                skipped += 1
-                continue
-            for i in sorted(new):
-                self.b._split_run_at(p, i)
-                self.b._split_run_at(p, i + 1)
-            pos = 0
-            for r in para_runs(p):
-                if r.find(T("hp:tbl")) is not None:
-                    continue
-                n = len(run_text(r))
-                if n == 1 and pos in new:
-                    r.set("charPrIDRef", self.b.hedit.char_spacing(r.get("charPrIDRef"), new[pos]))
-                pos += n
-            pulled += 1
-            if any(text[s] in "「『" for s, _ in lines[1:] if s < len(text)):
-                lead.append(text[k:k + 15].replace("⎵", " "))
-        if pulled:
-            self.notes.append(f"머리 기호·이름표 바로 뒤가 낫표(「)인 문단 {pulled}개는 낫표 앞 자간을 줄여 낫표를 반 칸 당겼습니다"
-                              f"(휴먼명조 「는 왼쪽 반 칸이 비어 첫 줄이 들어가 보임 — 아랫줄·옆 줄과 끝선 맞춤)."
-                              + (f" 줄 나눔이 바뀌는 {skipped}개는 그대로 두었습니다." if skipped else ""))
-        if lead:
-            self.notes.append(f"이어지는 줄이 낫표(「)로 시작하는 문단 {len(lead)}개는 그 줄의 낫표만 반 칸 들어가 보입니다"
-                              f"(줄 첫머리는 당길 수 없음 — 법령은 ○ 하나에 하나씩 쓰면 맞음): " + ", ".join(lead))
-
     def fit_cover(self):
-        """표지(첫 쪽: 시 슬로건 그림 + 제목 띠 + 개요 상자 + 대구시 마크·부서명)의 위아래 자리를 문단 위 간격으로 맞춘다
-        (대구시 문서 표지를 본뜸, 사용자 2026-11-01): 슬로건은 쪽 맨 위, 제목 띠는 본문 높이의 COVER_TITLE_AT쯤,
-        마크·부서명은 쪽 아래(8mm 띄움), 정사각형 개요 상자는 제목 띠와 마크 사이 가운데."""
+        """표지(첫 쪽: 시 슬로건 그림 + 제목 띠 + 개요 상자 + 대구시 마크·부서명)의 위아래 자리를 빈 줄로 맞춘다(문단 위 간격을 쓰지 않음 —
+        v2.18, 사람이 Enter로 넣고 빼는 것과 같게). 대구시 문서 표지를 본뜸(사용자 2026-11-01): 슬로건은 쪽 맨 위, 제목 띠는 본문 높이의
+        COVER_TITLE_AT쯤, 마크·부서명은 쪽 아래(8mm 안팎), 정사각형 개요 상자는 제목 띠와 마크 사이 가운데."""
         paras = self.paras()
         end = cover_end(paras)
         if end is None:
             return
+        for p in [p for p in paras[:end] if is_blank(p)]:  # 계획에 든 빈 줄은 빼고 다시 놓음
+            self.b.sec.remove(p)
+            paras.remove(p)
+            end -= 1
         cover = paras[:end]
         tbls = [i for i, p in enumerate(cover) if para_tables(p)]
         last_pic = max((i for i, p in enumerate(cover) if para_pics(p)), default=None)
@@ -185,34 +85,42 @@ class Fitter(LineFit, TableFit, PageFit):
         box = next((i for i in tbls[1:] if i < last_pic), None)
         if box is not None:
             self._widen_cover_box(para_tables(cover[box])[0])
-
-        def own(i):  # 문단 위 간격을 뺀 높이
-            h, _, prev, _ = self.lay.para_height(cover[i], self.body_w)
-            return h - prev
-
+        spots = [i for i in (band, box, last_pic) if i is not None]
+        for i in spots:
+            self.b._no_gap(cover[i])
+        unit = self.b.blank_para("line")
+        if unit is None:
+            return
+        h = self.lay.para_height(unit, self.body_w)[0]
+        total = sum(self.lay.para_height(p, self.body_w)[0] for p in cover)
         top = sum(self.lay.para_height(p, self.body_w)[0] for p in cover[:band])
-        band_h = sum(own(i) if i == band else self.lay.para_height(cover[i], self.body_w)[0]
-                     for i in range(band, box if box is not None else last_pic))
-        box_h = sum(own(i) if i == box else self.lay.para_height(cover[i], self.body_w)[0]
-                    for i in range(box, last_pic)) if box is not None else 0
-        bottom_h = own(last_pic) + sum(self.lay.para_height(p, self.body_w)[0] for p in cover[last_pic + 1:])
-        bottom_top = self.body_h - COVER_BOTTOM_GAP - bottom_h
-        y_band = max(top + COVER_MIN_GAP, self.body_h * COVER_TITLE_AT)
-        gap = (bottom_top - (y_band + band_h) - box_h) / (2 if box is not None else 1)
-        if gap < COVER_MIN_GAP:  # 개요 상자가 커서 모자라면 제목 띠를 올림
-            y_band = max(top + COVER_MIN_GAP, y_band - (COVER_MIN_GAP - gap) * (2 if box is not None else 1))
-            gap = max(COVER_MIN_GAP, (bottom_top - (y_band + band_h) - box_h) / (2 if box is not None else 1))
-        if y_band + band_h + box_h + gap * (2 if box is not None else 1) + bottom_h > self.body_h - SAFETY / 2:
-            self.notes.append(fix_note("표지 글이 길어 한 쪽에 다 들어가지 않을 수 있습니다 — 개요 상자 글을 줄이세요."))
-        sets = [(band, y_band - top), (last_pic, gap)]
-        if box is not None:
-            sets.append((box, gap))
-        for i, v in sets:
-            p = cover[i]
-            p.set("paraPrIDRef", self.b.hedit.para_margin(p.get("paraPrIDRef"), "prev", max(0, v)))
-        self.notes.append(f"표지: 제목 띠는 위에서 {y_band / HWPUNIT_PER_MM:.0f}mm, "
+        room = int((self.body_h - COVER_BOTTOM_GAP - total) // h)  # 넣을 수 있는 빈 줄 수
+        rest = len(spots) - 1
+        if room < len(spots):
+            if self.body_h - SAFETY / 2 - total < len(spots) * h:
+                self.notes.append(fix_note("표지 글이 길어 한 쪽에 다 들어가지 않을 수 있습니다 — 개요 상자 글을 줄이세요."))
+            room = max(0, min(len(spots), int((self.body_h - SAFETY / 2 - total) // h)))
+        above = min(max(1, round((self.body_h * COVER_TITLE_AT - top) / h)), max(0, room - rest))
+        left = room - above
+        counts = [above] + ([left // 2, left - left // 2] if rest == 2 else [left])
+        for i, n in zip(spots, counts):
+            for _ in range(n):
+                cover[i].addprevious(copy.deepcopy(unit))
+        first = self.paras()[0]
+        if first is not cover[0]:  # 슬로건 없는 표지 — 쪽 설정(secPr)은 늘 문서 첫 문단에 있어야 한글이 연다
+            k = 0
+            for r in [r for r in para_runs(cover[0]) if any(is_struct(ch) for ch in r)]:
+                if not all(is_struct(ch) for ch in r):
+                    r0, r = r, copy.deepcopy(r)
+                    for ch in [ch for ch in r if not is_struct(ch)]:
+                        r.remove(ch)
+                    for ch in [ch for ch in r0 if is_struct(ch)]:
+                        r0.remove(ch)
+                first.insert(k, r)
+                k += 1
+        self.notes.append(f"표지: 제목 띠는 위에서 {(top + above * h) / HWPUNIT_PER_MM:.0f}mm, "
                           + ("개요 상자는 제목 띠와 기관 마크 사이 가운데, " if box is not None else "")
-                          + "마크·부서명은 쪽 아래에 두었습니다.")
+                          + f"마크·부서명은 쪽 아래에 두었습니다(빈 줄 {sum(counts)}개로).")
 
     def _widen_cover_box(self, tbl):
         """표지 개요 상자: 가장 긴 줄이 칸 폭을 넘으면 상자를 COVER_BOX_MAX까지 넓힌다(○ 줄이 두 줄로 꺾이지 않게)."""

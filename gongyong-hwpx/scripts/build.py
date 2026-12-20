@@ -26,7 +26,7 @@ from build_fill import FillPart  # noqa: E402
 from build_rules import RulesPart  # noqa: E402
 from plan_text import expand_plan  # noqa: E402
 import proofread  # noqa: E402
-from spaces import compact_fw, lead_to_margin, protect_lead  # noqa: E402
+from spaces import lead_to_margin, one_spacing, plain_gaps  # noqa: E402
 
 
 class Builder(FillPart, RulesPart):
@@ -39,13 +39,11 @@ class Builder(FillPart, RulesPart):
         self.law_paras = {}  # 참고 근거법령 조문 줄 → ○ 글자 자리(law_refs) — 인용 글이라 조문 상자처럼 다룸
         self.image_cells = set()  # 배경 그림을 넣은 칸(줄 높이를 늘리지 않음 — 비율 유지)
         self.flow_tables = set()  # 투명 선 도표 표(fit이 칸 너비를 다시 나누지 않음)
-        self.flow_bottom = {}  # 도표 표 → 맨 아래 빈 줄 칸 크기(뒤가 글 문단이면 높임)
         self.image_aspect = {}  # 배경 그림 칸 → 그림 가로/세로(fit이 칸 너비·줄 높이를 비율에 맞춤)
         self.image_notes = []
         self.styles = Styles(pkg.xml("Contents/header.xml"))
         self.hedit = HeaderEdit(pkg.xml("Contents/header.xml"), self.styles)
         self.metrics = Metrics()
-        self.keep_numbers = True
         self.colons = True
         self.omit = set()  # 계획 "omit"(사용자가 일부러 뺀 요소)
         self.fixed_widths = set()  # 계획 "widths"로 칸 너비를 준 표
@@ -234,12 +232,14 @@ class Builder(FillPart, RulesPart):
                       "보고서 문장은 ‘~으로’로 끝내지 않습니다 — ‘통제 가능한 항목으로 편성’처럼 뒤에 할 일(편성·배정·전환 등)을 붙이세요.", level="fix")
 
     def build(self, plan):
+        self.plain_protos()  # 견본에 든 고정폭·묶음 빈칸(앞 판이 만든 문서 등)을 보통 빈칸으로 — 새 문서는 스페이스만 씀(v2.18)
         plan = expand_plan(plan, self)  # 기호로 쓴 블록("○ …")·like 없는 표 블록 → 번호 블록(plan_text.py)
         blocks = check_plan(plan)
         if not blocks:
             raise BuildError("계획에 블록이 하나도 없습니다.")
         opts = plan if isinstance(plan, dict) else {}
         self.fit_base = self.made_reset()  # 이 스킬이 만든 문서를 견본으로 쓸 때 앞 판의 맞춤값을 되돌리고, 맞추기 전 기준값을 잼
+        self.blank_rhythm = self.find_blank_rhythm()
         self.line_pct = opts.get("line_pct")
         if self.line_pct:  # 본문 줄 간격을 정함(의뢰서 190% 등) — 쪽 맞춤은 이 값을 바꾸지 않음
             self.apply_line_pct(int(self.line_pct))
@@ -269,7 +269,6 @@ class Builder(FillPart, RulesPart):
             blocks = self.basis_first(blocks)
         elif basis_exempt(self.doc_type):
             self.warn(f"문서 종류 ‘{self.doc_type}’는 근거법령 없이 시작하는 문서라(doc-types.md) 근거법령 검사를 건너뛰었습니다.")
-        self.keep_numbers = opts.get("keep_numbers", True)
         body_pt = opts.get("body_pt")  # 표 글자의 기준 본문 크기(따로 지시가 있을 때만, 없으면 14pt — 사용자 2026-11-05)
         if body_pt is not None and (not isinstance(body_pt, (int, float)) or not 8 <= body_pt <= 30):
             raise BuildError(f"\"body_pt\"는 본문 글자 크기(pt) 숫자여야 합니다(받은 값: {body_pt!r}).")
@@ -284,9 +283,7 @@ class Builder(FillPart, RulesPart):
         # 서술식 문서(계획 "narrative": true — 문장으로 쓰는 문서를 부르는 스킬이 넘김): 이름표 폭·이름표 뒤 둘째 줄·괄호 줄이기 기본 끔
         # (받은 요청 2026-11-22 4·5번. 공용 스킬은 문서 이름을 보고 고르지 않음 — 사용자 '법률자문 스킬은 따로 있다')
         self.narrative = "서술식" if opts.get("narrative") else ""
-        off = [name for key, name in (("align_labels", "이름표 폭 맞추기"), ("paren_small", "괄호 글자 줄이기"),
-                                      ("opener_breaks", "괄호·낫표 앞 줄 바꿈"), ("connector_breaks", "연결어 앞 줄 바꿈"),
-                                      ("push_down", "끝 줄 내리기 줄 바꿈"))
+        off = [name for key, name in (("align_labels", "이름표 폭 맞추기"), ("paren_small", "괄호 글자 줄이기"))
                if self.narrative and key not in opts]
         if off:
             self.warn(f"서술식 문서(계획 narrative)라 {'·'.join(off)}를 기본으로 껐습니다(둘째 줄은 머리 기호 다음 글자 자리에 — "
@@ -308,20 +305,18 @@ class Builder(FillPart, RulesPart):
         # 판례·해석례 발췌 블록이 펼쳐진 문단(plan_text — '- 머리 줄'·'(판결요지) …' 줄) → case_refs가 인용 모양으로
         self.case_paras = {p: b["_case"] for b, p in zip(blocks, out) if isinstance(b, dict) and b.get("_case")}
         out = self.org_settings(out)  # 기준값 파일의 기관 그림(다른 기관 공용) — 첫 문단(쪽 설정을 받을 문단)을 정하기 전에
-        self.flow_gaps(out)
         self.lone_dashes(out)
         self.basis_notes(out)
         self.ref_sole_titles(out)  # 참고 자체가 표 하나면 ■ 제목 줄을 빼고(머리표 제목이 표 제목) 검사
         if "table_title" not in self.omit:
             self.table_titles(out)
-        self.table_gaps(out)  # 표 → 다음 표 ■ 제목 사이 빈 줄 하나(사용자 2026-11-26)
         self.flow_steps(out)
         self.check_endings(out)
         out = self.law_refs(out)
         out = self.case_refs(out)  # 판례·해석례 발췌 — 인용 모양(받은 요청 2026-11-22 15번)  # 참고 근거법령은 상자·머리 기호 없이 원문 번호로(사용자 2026-11-15 시안 B) — 법령 이름 ○를 빼므로 아래 알림 앞에
         self.ref_bullets(out)
-        self.ref_head_gaps(out)  # 참고 머리표 밑에 글이 바로 오면 반 줄 띄움(밑에 표면 그대로)
         self.law_source_lines(out)  # 참고 근거법령 '※ 출처' 줄은 쓰지 않음 — 알림
+        out = self.gap_lines(out)  # 줄 사이 띄움은 빈 줄로(문단 위·아래 간격을 쓰지 않음 — v2.18)
         if opts.get("keep_groups", True):
             self.keep_groups(out)
         elif opts.get("keep_heads", True):  # 묶음 유지를 꺼도 머리 문단은 아래 첫 문단과 함께(받은 글 2026-11-26 2번)
@@ -366,21 +361,16 @@ class Builder(FillPart, RulesPart):
             self.small_notes()
         if opts.get("square_small", True):
             self.small_squares()
-        if opts.get("date_gap", True):
-            self.date_gap()
-        if opts.get("tighten_quotes", True):
-            self.tighten_quotes()
+        if opts.get("one_space", True):
+            self.plain_leads()  # 줄머리 빈칸은 문단 여백으로 — 둘째 줄 자리·자간을 재기 전에
+        left = opts.get("left_align")  # 본문 줄 왼쪽 정렬: 안 쓰면 기본 양식 문서만 모두(올린 견본은 이름표 줄만), true 모두, false 견본 정렬 그대로
+        if left is not False:
+            self.body_left(every=bool(left) or (self.blank_rhythm and not self.narrative), labels=opts.get("align_labels", not self.narrative))
         # 괄호 이름표 뒤 둘째 줄은 늘 '(' 자리(머리 기호 뒤) — 사용자 2026-11-26 '늘 ( 자리로'(11-15 '개조식이면 )에'를 바꿈).
         # 계획 label_hang: true면 옛 방식(개조식은 이름표 ')' 뒤 첫 글자)
         if self.colons or opts.get("label_hang", False):
             self.colon_hang(colons=self.colons, labels=opts.get("label_hang", False))
         self.fit_notes = []
-        for p in self.sec.iter(T("hp:p")):
-            # 머리(기호·이름표·쌍점과 뒤 빈칸)와 내용을 다른 조각으로 — 줄 맞춤은 내용 조각만 자간을 바꾸고 어림도 그렇게 잼. 이름표 둘째 줄을
-            # '(' 자리로 두면서(2026-11-26) colon_hang의 조각 나누기를 거치지 않는 문단이 생겨, 머리와 붙은 내용 조각에 자간이 안 들어갔음
-            h = head_length(para_text(p))
-            if h and not para_tables(p):
-                self._split_run_at(p, h)
         secs = self.split_sections()  # 계획의 "section" 블록에서 새 구역(첫 구역은 self.sec 그대로)
         sec0, reports, pt = self.sec, [], []
         for k, s in enumerate(secs):
@@ -396,17 +386,11 @@ class Builder(FillPart, RulesPart):
         """구역 하나(self.sec)를 맞춘다 — 구역마다 쪽 크기(가로 쪽 등)가 다르므로 Fitter가 그 구역의 쪽 설정으로 잰다."""
         if opts.get("fit", True):
             f = Fitter(self)
-            # 강제 줄 바꿈(끝 줄 내리기·괄호 앞·연결어 앞)은 서술식 문서에서 기본으로 끔 — 한글은 줄 바꿈 앞 줄을 양쪽 정렬하지 않아
-            # 오른쪽이 비어 보임(받은 글 2026-11-26 1번, 물음 '서술식만 끔'). 못 고친 끝 줄·벌어진 줄은 '고쳐야 함'으로 문장 고치기를 안내
-            f.push = opts.get("push_down", not self.narrative)  # 끝 줄 한두 낱말 내리기(끄면 올리기만)
-            f.openers = opts.get("opener_breaks", not self.narrative)
-            f.connectors = opts.get("connector_breaks", not self.narrative)
-            if self.line_pct:  # 정한 본문 줄 간격은 쪽 맞춤이 줄이지도 넓히지도 않음 — 빈 줄·○ 위 간격도(받은 글 2026-11-26 2번)
-                f.min_line = f.line_cap = int(self.line_pct)
+            if self.line_pct:  # 정한 본문 줄 간격은 쪽 맞춤이 바꾸지 않음 — 빈 줄도(받은 글 2026-11-26 2번)
                 f.fixed_rhythm = True
-            f.defer_hints = True  # '한 줄 줄이기 후보'는 맞춤을 다 끝낸 뒤 검사만과 같은 셈으로(fit_lines)
+            f.defer_hints = True  # 짧은 끝 줄 알림은 맞춤을 다 끝낸 뒤 검사만과 같은 셈으로(fit_lines)
             f.fit_tables()
-            f.fit_tables(again=True)  # 한 번 더: 자간·한 줄로 입력·폭 빌리기 뒤 다시 재도 같은 결과가 되게(다듬기의 고정점)
+            f.fit_tables(again=True)  # 한 번 더: 자간·폭 빌리기 뒤 다시 재도 같은 결과가 되게(다듬기의 고정점)
             f.fit_lines()
             f.fit_long_tables()  # 한 쪽을 조금 넘는 표는 줄 높이를 줄여 한 쪽에(쪽 맞춤이 묶음째 다음 쪽으로 넘기게)
             f.order_hints()  # 쪽 나눔을 박기 전, 같은 조건으로 순서 바꾸기를 견줌
@@ -416,14 +400,7 @@ class Builder(FillPart, RulesPart):
             f.fit_refs()
             f.fit_cover()
             f.drop_moot_order_hint()  # 맞춘 문서가 이미 그만큼 좋으면 순서 바꾸기 알림은 뺌
-            if opts.get("one_space", True):
-                self.one_space()  # 낫표 당기기 앞에: 당기기가 빈칸 한 개(장평 두 배)의 자간을 줄여 '당김' 표시가 남게
-            if opts.get("pull_corner", True):
-                f.pull_corners()  # 맨 마지막: 내어쓰기를 다시 재는 단계들 뒤에(아랫줄은 그대로, 낫표만 당김)
-            if opts.get("line_fill", True):
-                f.fill_ends()  # 낫표 당기기로 줄어든 폭까지 보고 끝선에
-            f.rescan_hints = True  # 내린 두 줄 문단의 '한 줄 줄이기 후보'를 다 맞춘 문서에서(검사만과 같게)
-            f.report_cut_hints()
+            f.report_short_ends()  # 짧은 끝 줄('한 줄 줄이기 후보' 등)을 다 맞춘 문서에서(검사만과 같게)
             rep = f.report()
             reports.append((rep, f.pages_used if hasattr(f, "pages_used") else None))
             tag = "" if k == 0 else f"[{k + 1}째 구역] "
@@ -435,8 +412,6 @@ class Builder(FillPart, RulesPart):
                 return fix_note(tag + n, getattr(n, "kind", None)) if getattr(n, "level", "info") == "fix" else tag + n
             self.fit_notes += [tagged(n) for n in f.notes] + [rep]
             pt += [f._main_size(t) for t, d in getattr(f, "page_shrink", {}).items() if d]  # 한 장에 넣으려 줄인 표 글자
-        elif opts.get("one_space", True):
-            self.one_space()
 
     @staticmethod
     def _join_reports(reports):
@@ -547,12 +522,28 @@ class Builder(FillPart, RulesPart):
             if cs is not None:
                 cs.set("width", str(int(round(int(cs.get("width", "0")) * r))))
 
-    def one_space(self):
-        """빈칸 한 칸(spaces.py — 정돈과 같은 규칙, 사용자 2026-11-08 '작성도 바꾸기'): 맞춤을 다 끝낸 뒤 머리의 고정폭 빈칸
-        두 개(보통 빈칸 한 칸 폭)를 장평 두 배 고정폭 빈칸 한 개로, 머리 기호 앞 줄머리 빈칸을 문단 여백으로. 폭이 같아 줄·쪽
-        나눔과 둘째 줄 맞춤은 그대로이고, 조판 부호를 켜면 한 칸에 빈칸 부호가 하나만 보인다."""
+    def plain_protos(self):
+        """견본 문단(표 칸 안까지)을 사람이 고치기 쉬운 서식으로: 고정폭·묶음 빈칸 → 보통 빈칸(spaces.plain_gaps), 문단 안 여러 자간 → 한 값
+        (spaces.one_spacing), 표 칸 '한 줄로 입력' 끔. 원본 파일은 그대로 — 새 문서에 쓸 사본만. 고정폭 빈칸이 든 ○ 문단 수는
+        find_blank_rhythm이 앞 판 문서를 알아볼 때 쓴다."""
         lay = Layout(self.styles, self.metrics)
-        split = lambda t: split_marker(t)  # noqa: E731
+        n = m = 0
+        self.fixed_heads = 0
+        for p in self.sec.iter(T("hp:p")):
+            if plain_gaps(p, self.styles, self.hedit, lay, self.tab_proto):
+                n += 1
+                self.fixed_heads += marker_level(para_text(p)) == 2
+            m += one_spacing(p, self.styles, self.hedit, lay)
+            p.set("paraPrIDRef", self.hedit.para_unsqueeze(p.get("paraPrIDRef")))
+        if n or m:
+            what = ["고정폭·묶음 빈칸을 보통 띄어쓰기로"] * bool(n) + ["글자마다 다른 자간을 문단에 한 값으로"] * bool(m)
+            self.warn(f"견본 {max(n, m)}문단의 " + ", ".join(what) + " 바꿔 썼습니다(새 문서를 사람이 고치기 쉽게).")
+
+    def plain_leads(self):
+        """줄머리 빈칸을 문단 여백(또는 첫 줄 들여쓰기)으로(spaces.lead_to_margin — 정돈과 같은 규칙, 사용자 2026-11-08 '작성도 바꾸기'). 자리는
+        그대로이고, 자간을 바꿔도 첫 줄 시작 자리가 움직이지 않는다((갑설)·(을설) 줄 — 받은 글 2026-11-26 5번). 기호 없이 빈칸으로 들인 줄은
+        본문 문단만(양식 표 칸 글은 그대로)."""
+        lay = Layout(self.styles, self.metrics)
         ham = {"함초롬바탕", "함초롬돋움"}
 
         def fonts_ok(p):
@@ -560,29 +551,9 @@ class Builder(FillPart, RulesPart):
                      if r.find(T("hp:t")) is not None and run_text(r).strip()}
             return all(self.metrics.checked(f) or f in ham for f in fonts if f)
 
-        paras = [p for p in self.sec.iter(T("hp:p")) if not (para_tables(p) or para_pics(p))]
-        body_w = page_info(self.sec)["body_width"] * HWPUNIT_PER_MM
         body = {p for p in self.sec if p.tag == T("hp:p")}
-        for p in paras:
-            # 맞춤 뒤에 돌므로 줄 수를 다시 잰다 — 늘면 그 문단은 그대로(옛 판: 40자 붙은 낱말이 1줄 → 2줄, 평가 2026-11-09)
-            n0 = len(lay.para_lines(p, body_w)[1]) if p in body else None
-            saved = (p.get("paraPrIDRef"), [(r, r.get("charPrIDRef"), copy.deepcopy(list(r))) for r in para_runs(p)], list(p)) if n0 else None
-            if p in body:  # 기호 없는 줄머리 빈칸은 자간 0(받은 글 2026-11-26 5번) — 본문 문단만(양식 표 칸 글은 그대로)
-                protect_lead(p, self.styles, self.hedit, split, self.tab_proto)
-            lead_to_margin(p, self.styles, self.hedit, lay, split, fonts_ok, self.tab_proto, 10 ** 6)
-            compact_fw(p, self.styles, self.hedit, split, self.tab_proto)
-            if n0 and len(lay.para_lines(p, body_w)[1]) > n0:
-                pid, runs, kids = saved
-                p.set("paraPrIDRef", pid)
-                for r in para_runs(p):
-                    if not any(r is x for x in kids):
-                        p.remove(r)
-                for r, cid, old in runs:
-                    for ch in list(r):
-                        r.remove(ch)
-                    for k in old:
-                        r.append(k)
-                    r.set("charPrIDRef", cid)
+        for p in [q for q in self.sec.iter(T("hp:p")) if not (para_tables(q) or para_pics(q))]:
+            lead_to_margin(p, self.styles, self.hedit, lay, split_marker, fonts_ok, self.tab_proto, 10 ** 6, plain=p in body)
 
     # ------------------------------------------------------------ 마무리
     def _drop_unused_images(self):
@@ -655,6 +626,8 @@ class Builder(FillPart, RulesPart):
             meta["basis_searched"] = "yes"
         if getattr(self, "sample_free", None):
             meta["sample"] = ",".join(sorted(self.sample_free))  # 견본이 원칙과 달리 둔 것 — 검사만도 같은 판단
+        if getattr(self, "blank_rhythm", False):
+            meta["gap"] = "blank"  # ○ 묶음 사이를 빈 줄로 띄운 문서 — 다시 견본으로 쓰거나 정돈할 때 문단 위 간격을 더하지 않게
         meta.update(getattr(self, "fit_base", None) or {})
         fit_line = self.fit_line_mark()
         if fit_line:
@@ -746,7 +719,7 @@ def try_candidates(template, plan, path, base_dir):
     """--try: 계획 블록 글을 후보로 바꿔 하나씩 만들어 보고(파일은 쓰지 않음) 그 문단의 줄 수·크게 벌어진 줄·끝 줄 길이를 보인다
     (받은 요청 2026-11-22 8번: 레이아웃 함수로 미리 잰 결과와 실제 만들기 결과가 달라 후보마다 만들기를 다시 돌려 봄 — 만들기와
     같은 셈으로). 끝 번호 0(후보 하나라도 통과), 3(모두 남음), 1(후보 파일·블록을 못 찾음)."""
-    from fit_lines import loose_hint, loose_line
+    from fit_lines import loose_hint
     try:
         tries = json.load(open(path, encoding="utf-8"))
     except (OSError, ValueError) as e:
@@ -779,8 +752,7 @@ def try_candidates(template, plan, path, base_dir):
             return "그 문단을 찾지 못함(글이 크게 바뀌었으면 find를 새 글로)", False
         p, w = hit
         chs, lines = f.lay.para_lines(p, w)
-        loose = [n for n, (s, e, u, av) in enumerate(lines[:-1])
-                 if loose_line(chs, s, e, u, av) and "\n" not in (chs[e - 1][0], chs[e][0] if e < len(chs) else "")]
+        loose = f.loose_lines(p, chs, lines)
         s, e = lines[-1][0], lines[-1][1]
         tail = sum(1 for c in chs[s:e] if c[0] not in (" ", "⎵", "⍽", "\n"))
         short = len(lines) > 1 and tail <= 3

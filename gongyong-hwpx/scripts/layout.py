@@ -12,7 +12,7 @@ import json
 import os
 
 from style_profile import P as PROFILE  # noqa: E402 — 기준값(assets/profile.json)
-from hwpx_lib import UNIT_RE, T, cell_paras, head_length, is_num_char, para_pics, para_runs, para_tables, para_text, run_text, table_grid
+from hwpx_lib import UNIT_RE, T, cell_paras, fixed_cut, is_num_char, para_pics, para_runs, para_tables, para_text, run_text, table_grid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FONT_FILE = os.path.join(HERE, "..", "assets", "font_widths.json")
@@ -45,7 +45,7 @@ FIT_FLOOR = PROFILE["spacing_min_pct"]  # 줄 맞춤이 자간을 줄이는 하�
                  # 더 줄여 보며 잴 때 -10%보다 이미 줄인 조각을 더 줄이지 않는 것으로 세어 맞춤 단계(-18%)와 어긋났음(사용자 작업 2026-11-06)
 
 
-def spacing_after(base, delta, floor=FIT_FLOOR, ceil=PROFILE["spacing_max_pct"]):
+def spacing_after(base, delta, floor=FIT_FLOOR, ceil=5):
     """자간 base에 delta를 더한 값. 늘릴 때는 ceil(사용자 원칙 +5%)까지만 — 이미 그 위인 조각은 더 늘리지 않음(옛 상한 +10%, 평가 2026-11-09).
     줄일 때는 floor까지. floor 밑(따옴표 붙이기 등)과 +10% 위 조각은 그대로."""
     if not delta or base < floor or base > 10:
@@ -144,7 +144,6 @@ class Layout:
         # 큰 표를 통째로 다음 쪽으로 넘기는 어림(2026-11-04). 만들 때는 쪽 맞춤이 그 자리에 쪽 나눔을 박아 한글도 그렇게 되고,
         # 검사만·다듬기는 쪽 나눔을 박지 않으므로 False — 한글이 하는 대로(빈 곳이 크면 표를 쪽 사이에서 나눔) 센다.
         self.move_whole = True
-        self.head_of = head_length  # 자간을 더해 볼 때 뺄 머리 글자 수(정돈은 더한 기호 ‣▸✓까지 봄)
         # 쪽 맞춤이 안을 찾는 동안만 쓰는 표 줄 높이 저장소 — 안마다 표 글은 그대로라 다시 재지 않음(안이 31개면 표 줄 높이를 62번 쟀음).
         # row_nocache: 안이 높이를 바꾸는 표(그래프 상자)
         self.row_cache = None
@@ -153,17 +152,16 @@ class Layout:
 
     # ------------------------------------------------------------ 글자 폭
     def chars(self, p, delta=0, floor=FIT_FLOOR):
-        """문단의 글자 목록: [(글자, 폭, 크기, 위첨자 여부, 자간 빼기 전 폭)]. delta는 모든 조각에 더해 볼 자간(%).
+        """문단의 글자 목록: [(글자, 폭, 크기, 위첨자 여부, 자간 빼기 전 폭)]. delta는 더해 볼 자간(%) — 이름표가 든 첫머리는 빼고(fixed_head).
         자간은 floor(겹치지 않는 한계) 밑으로 내리지 않는다. 이미 그보다 좁은 조각(따옴표 등)은 그대로 둔다.
         마지막 칸(자간 빼기 전 폭)은 줄 끝 글자에 쓴다 — 한글은 줄 끝 글자를 자간을 줄이기 전 제 폭으로 센다(wrap)."""
         runs = [r for r in para_runs(p) if r.find(T("hp:tbl")) is None]
-        head = self.head_of(para_text(p)) if delta else 0
-        key = (tuple((r.get("charPrIDRef"), run_text(r)) for r in runs), delta, floor, head)  # 머리 길이도(표 조각 글이 들 수 있음 — Codex 검토)
+        key = (tuple((r.get("charPrIDRef"), run_text(r)) for r in runs), delta, floor)
         got = self._chars.get(key) if CHARS_CACHE else None
         if got is not None:
             return list(got)
         out = []
-        pos = 0
+        head = fixed_cut(runs) if delta else 0  # 이름표까지는 자간을 바꾸지 않음(spaces.shift_spacing과 같은 규칙)
         for r in runs:
             c = self.st.char.get(r.get("charPrIDRef"), {})
             size = c.get("size", 10) * 100
@@ -173,15 +171,14 @@ class Layout:
             eff = size * (SUP_SCALE if sup else 1.0) * c.get("rel", 100) / 100  # 상대 크기(작은 ○ 등)는 폭도 줄어듦
             ratio = c.get("ratio", 100) / 100
             text = run_text(r)
-            # 머리 기호·괄호 이름표 조각에는 자간 조정을 하지 않는다(fit.py set_delta와 같은 규칙)
-            sp = spacing_after(c.get("spacing", 0), delta if pos >= head else 0, floor) / 100
-            en_sp = spacing_after(c.get("latin_spacing", c.get("spacing", 0)), delta if pos >= head else 0, floor) / 100
+            sp0, en_sp0 = c.get("spacing", 0), c.get("latin_spacing", c.get("spacing", 0))
+            sp1, en_sp1 = spacing_after(sp0, delta, floor) / 100, spacing_after(en_sp0, delta, floor) / 100
             en_ratio = c.get("latin_ratio", c.get("ratio", 100)) / 100
             en_face = c.get("latin_font")
             if not (en_face and self.m.known(en_face, c.get("bold"))):
                 en_face = c.get("font")  # 폭 표에 없는 글꼴은 한글 글꼴 폭으로(모르는 글꼴은 0.55로 어림해 더 어긋남)
-            pos += len(text)
             for ch in text:
+                sp, en_sp = (sp0 / 100, en_sp0 / 100) if len(out) < head else (sp1, en_sp1)
                 if ch == "\n":
                     out.append((ch, 0, size, sup, 0))
                     continue
@@ -283,10 +280,36 @@ class Layout:
             lines.append((cur[0], cur[1], cur[2], first_w if not lines else rest_w))
         return lines
 
-    def widths(self, p, box_w):
+    def hang_pos(self, p, hang, tol=0.3):
+        """내어쓰기 폭 hang(HWPUNIT)이 첫 줄의 어느 낱말 첫 글자 자리와 맞는가 — 그 글자 번호(가장 가까운 것), 글자 폭의 tol배 안에 없으면 0."""
+        x, best = 0.0, (None, 0)
+        prev = ""
+        for k, c in enumerate(self.chars(p)):
+            if c[0] in ("\t", "\n") or x > hang + c[2]:
+                break
+            if k and c[0] not in " ⎵⍽　" and prev in " ⎵⍽　":
+                d = abs(x - hang)
+                if d <= tol * c[2] and (best[0] is None or d < best[0]):
+                    best = (d, k)
+            x += c[1]
+            prev = c[0]
+        return best[1]
+
+    def intent_at(self, p, delta, floor=FIT_FLOOR):
+        """문단 자간을 delta만큼 바꿨을 때의 첫 줄 들여쓰기 값(음수 = 내어쓰기): 머리 기호·이름표 폭도 함께 줄므로 둘째 줄 자리를 같은 글자 밑으로."""
+        intent = self.st.para.get(p.get("paraPrIDRef"), {}).get("intent", 0)
+        if not delta or intent >= 0:
+            return intent
+        k = self.hang_pos(p, -intent)
+        if not k:
+            return intent
+        wide = lambda chs: sum(c[1] for c in chs[:k])  # noqa: E731 — 머리 폭이 준 만큼만 옮김(원래 조금 어긋나 있던 만큼은 그대로)
+        return min(0, intent + int(round(wide(self.chars(p)) - wide(self.chars(p, delta, floor)))))
+
+    def widths(self, p, box_w, delta=0, floor=FIT_FLOOR):
         pp = self.st.para.get(p.get("paraPrIDRef"), {})
         base = box_w - pp.get("left", 0) - pp.get("right", 0)
-        intent = pp.get("intent", 0)
+        intent = self.intent_at(p, delta, floor)
         if intent < 0:
             return base, base + intent
         return base - intent, base
@@ -297,7 +320,7 @@ class Layout:
         chs = self.chars(p, delta, floor)
         if not chs and para_tables(p):
             return chs, []
-        first, rest = self.widths(p, box_w)
+        first, rest = self.widths(p, box_w, delta, floor)
         first, rest = first * shrink, rest * shrink
         pp = self.st.para.get(p.get("paraPrIDRef"), {})
         if pp.get("squeeze"):  # 한 줄로 입력: 한글이 자간을 줄여 넣으므로 강제 줄 바꿈에서만 줄이 바뀜

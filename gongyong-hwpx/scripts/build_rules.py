@@ -2,7 +2,10 @@
 """사용자 원칙(Builder의 일부): 묶음 유지·줄 바꿈, 괄호 이름표 폭, 쌍점·이름표 내어쓰기, □·■ 제목, 항목 수·근거법령·표 제목 검사, 설명글·괄호 작게, 따옴표 붙이기, 번호·빈 줄·단위 줄, 근거법령 1번."""
 from build_base import *  # noqa: F401,F403 — 상수·공통 함수·BuildError
 from hwpx_lib import _base_head  # noqa: E402,F401 — 밑줄 이름은 *로 안 넘어옴
-from fit_base import CASE_LINE, DATE_HEAD_RE, LAW_ARTICLE_GAP, LAW_LINE, LAW_NAME_GAP  # noqa: E402 — 참고 근거법령 줄 간격·위 여백(쪽 맞춤과 같은 값)
+from fit_base import CASE_LINE, DATE_HEAD_RE, LAW_LINE, NARROW_MAX  # noqa: E402 — 참고 근거법령·판례 줄 간격(쪽 맞춤과 같은 값)
+
+
+OLD_WIDEN = 5  # v2.17까지 줄 맞춤이 자간을 늘리던 상한(%) — 그 판이 만든 문서를 견본으로 쓸 때 도구가 준 값인지 가리는 데만 씀
 
 
 class RulesPart:
@@ -22,9 +25,11 @@ class RulesPart:
         lv_list = [lv(k) for k in range(len(out))]
         member = (3, 4, "T", "T1", "U")
         tbl = ("T", "T1", "U")
+        prev_keep = False  # 바로 앞 문단을 다음 문단과 붙였는가 — 사이에 낀 빈 줄은 앞이 붙은 때만 뒤와 붙임(빈 줄만 다음 쪽 머리로 가지 않게)
         for i in range(len(out) - 1):
             a, b = lv_list[i], lv_list[i + 1]
             c = lv_list[i + 2] if i + 2 < len(lv_list) else None
+            was, prev_keep = prev_keep, False
             if out[i + 1].get("pageBreak") == "1":
                 continue
             title = next((para_text(q) for q in out[i + 1:i + 4] if not para_tables(q) and para_text(q).lstrip().startswith("■")), None)
@@ -37,15 +42,26 @@ class RulesPart:
                     or (a in (2, 3, 4, "T", "T1", "U") and b in member)
                     or (a == "T1" and b in (1, 2))
                     # 표 앞에 둔 빈 줄은 묶음을 끊지 않는다: ○ → (빈 줄) → 표
-                    or (a in (1, 2, 3, 4, "T", "T1") and b == "blank" and c in member)
-                    or (a == "blank" and b in ("T", "T1") and i > 0 and lv_list[i - 1] in (1, 2, 3, 4, "T", "T1"))
+                    or (a in (1, 2, 3, 4, "T", "T1") and b == "blank" and c in member and not (a in (4, "T") and c == "U"))
+                    or (a == "blank" and was and b in tbl)
+                    # 장 제목(Ⅰ.)·참고 머리표 → (좁은 빈 줄) → 첫 문단도 한 쪽에
+                    or (b == "blank" and self._is_chapter_head(out[i]))
+                    or (a == "blank" and was and self._is_chapter_head(out[i - 1]))
                     # ○ 제목 → (빈 줄) → 아랫문단도 끊지 않는다 — 의뢰서 '○ 질의사항 1' 밑 빈 줄에서 묶음이 끊겨 질의 제목만 쪽 끝에
                     # 홀로 남던 것(2026-11-22 사용자 문서로 다시 만들어 봄)
-                    or (a == "blank" and b in member and i > 0 and lv_list[i - 1] == 2))
+                    or (a == "blank" and was and b in member and lv_list[i - 1] == 2))
+            prev_keep = bool(keep)
             if keep:
                 out[i].set("paraPrIDRef", self.hedit.para_keep_next(out[i].get("paraPrIDRef")))
                 if a == 2 and getattr(self, "narrative", ""):  # 서술식 문서의 ○ 제목(질의사항 등)은 두 쪽에 갈라지지 않게
                     out[i].set("paraPrIDRef", self.hedit.para_keep_lines(out[i].get("paraPrIDRef")))
+
+    def _is_chapter_head(self, p):
+        """Ⅰ. 장 제목이거나 참고 머리표인가 — 아래에 좁은 빈 줄을 두는 자리."""
+        if para_tables(p):
+            return self._is_ref_head(p)
+        mark = split_marker(para_text(p))[1]
+        return bool(mark) and mark[0] in ROMAN
 
     def _start_x(self, p):
         """문단 첫 글자가 시작하는 자리(HWPUNIT) — 왼쪽 여백 + 첫 줄 들여쓰기 + 줄머리 빈칸(보통 빈칸 반 글자·고정폭 빈칸 1/4·전각 1글자)."""
@@ -242,8 +258,8 @@ class RulesPart:
 
     def align_labels(self, blocks):
         """○(또는 -) 항목에 붙은 괄호 이름표 (현황)·(문제점)을 네 글자 폭에 맞춘다(네 글자가 기준).
-        (현황)은 (현⎵⎵⎵⎵⎵⎵⎵⎵황)처럼 고정폭 빈칸을 넣어, 괄호 다음 내용이 위아래로 같은 자리에서 시작하게 한다.
-        보통 빈칸은 양쪽 정렬 때 늘어나므로 이름표 안·뒤 빈칸은 모두 고정폭 빈칸(⎵, 반 글자)으로 쓴다."""
+        (현황)은 (현    황)처럼 보통 빈칸(스페이스)을 넣어, 괄호 다음 내용이 위아래로 같은 자리에서 시작하게 한다 — 사람이 치는 그대로라
+        고치기 쉽다(v2.18, 옛 판은 고정폭 빈칸). 양쪽 정렬이 이 빈칸을 늘리지 않게 이름표 줄은 왼쪽 정렬로 둔다(body_left)."""
         groups, current = [], {}
 
         def close(levels):
@@ -285,11 +301,11 @@ class RulesPart:
             if not labeled:
                 continue
             font = self._body_font(blocks[labeled[0][0]]["like"])
-            k = max(1, round(self.metrics.em(font, " ") / FW_EM))  # 보통 빈칸 하나 = 고정폭 빈칸 k개
+            sp = self.metrics.em(font, " ") or 0.5  # 보통 빈칸 한 칸 폭(글자)
             raw = [m.group("core").strip() for _, m, _ in labeled]
             # 이름표 끝의 위 첨자 표시(^^*^^)는 폭에 넣지 않고 벌린 뒤 다시 붙임(사용자 2026-11-15 — 표시를 글자로 세고 그 사이를 벌렸음)
             sups = [re.search(r"\^\^.+?\^\^$", c) for c in raw]
-            cores = [(c[:s.start()] if s else c).replace(" ", FW * k) for c, s in zip(raw, sups)]
+            cores = [c[:s.start()] if s else c for c, s in zip(raw, sups)]
             sups = [s.group(0) if s else "" for s in sups]
             widths = [self._label_em(c, font) for c in cores]
             # 네 글자 이름표가 기준: 두세 글자 이름표는 묶음과 상관없이 늘 네 글자 폭에 맞춘다(사용자 결정 2026-10-31).
@@ -297,7 +313,7 @@ class RulesPart:
             target = self._label_em("가가가가", font)
             for (n, m, body), core, w, sup in zip(labeled, cores, widths, sups):
                 if "^^" not in core:  # 가운데 위 첨자가 낀 이름표는 벌리지 않음(표시가 갈라짐)
-                    core = spread(core, max(0, int(round((target - w) / FW_EM))))
+                    core = spread(core, max(0, int(round((target - w) / sp))))
                 core += sup
                 b1, b2 = m.group("b1") or "", m.group("b2") or ""
                 if not b1 and not b2 and self._label_bold(blocks[n]["like"]):
@@ -305,14 +321,14 @@ class RulesPart:
                     # 읽고 ** 없이 쓴 이름표 14곳이 보통 글씨로 나왔고 도구는 아무 말이 없었음)
                     b1 = b2 = "**"
                     bolded += 1
-                rest = body[m.end():].lstrip(" " + FW)
-                blocks[n] = dict(blocks[n], text=f"{b1}({core}){b2}{FW * k}{rest}")
+                rest = body[m.end():].lstrip(" ⎵⍽")
+                blocks[n] = dict(blocks[n], text=f"{b1}({core}){b2} {rest}")
         if bolded:
             self.warn(f"첫머리 괄호 이름표 {bolded}곳을 견본 문단처럼 굵게 넣었습니다(**를 붙이지 않아도 됨).")
         # 네 글자를 넘는 이름표는 맞춤에서 빠져도 된다(사용자: 네 글자가 기준, 넘는 것은 규칙에서 어긋나도 됨) — 알리지 않음
         self._cover_labels(blocks)
 
-        # 작대기(-) 항목의 '항목명 : 내용'은 세 글자 폭이 기준(사용자 의견 2026-11-01): '- 교체 : …' → '- 교⎵⎵⎵⎵체 : …'
+        # 작대기(-) 항목의 '항목명 : 내용'은 세 글자 폭이 기준(사용자 의견 2026-11-01): '- 교체 : …' → '- 교  체 : …'
         # (세 글자·세 글자를 넘는 항목명은 그대로) → 쌍점과 내용이 위아래로 같은 자리
         for n, b in enumerate(blocks):
             if (not isinstance(b, dict) or "text" not in b or not isinstance(b.get("like"), int)
@@ -326,10 +342,24 @@ class RulesPart:
             if not m:
                 continue
             font = self._body_font(b["like"])
-            k = int(round((self._label_em("가가가", font) - self._label_em(m.group("core"), font)) / FW_EM))
+            k = int(round((self._label_em("가가가", font) - self._label_em(m.group("core"), font)) / (self.metrics.em(font, " ") or 0.5)))
             if k > 0:
                 head = f"{m.group('b1') or ''}{spread(m.group('core'), k)}{m.group('b2') or ''}"
                 blocks[n] = dict(b, text=pre + head + (body if um else b["text"])[m.end():])
+
+    def body_left(self, every, labels=True):
+        """본문 줄은 왼쪽 정렬로 — 양쪽 정렬이면 사람이 글을 더해 덜 찬 줄에서 한글이 띄어쓰기를 늘려 낱말 사이가 벌어지고(사용자 2026-12-21
+        '이름표 없는 줄도 왼쪽 정렬로'), 이름표 안 띄어쓰기까지 늘어 괄호가 위아래로 어긋난다(사용자 2026-12-20 '현황이 깨진거 같은데.
+        지나치게 넓다' · '사업계획 좌우의 괄호와 맞춰서 위아래로'). 한 줄 문단도 — 나중에 두 줄이 되어도 그대로이게.
+        every가 아니면(올린 견본 — 견본 정렬 먼저, 서술식 문서) 이름표가 든 줄만. 표·상자 칸과 조문·판례 인용은 양쪽 정렬 그대로."""
+        for p in self.sec:
+            if p.tag != T("hp:p") or para_tables(p) or p in self.law_paras or p in self.case_paras:
+                continue
+            pid = p.get("paraPrIDRef")
+            text = para_text(p)
+            if (self.styles.para.get(pid, {}).get("align") in ("JUSTIFY", "DISTRIBUTE") and text.strip()
+                    and (every or (labels and fixed_head(text)))):
+                p.set("paraPrIDRef", self.hedit.para_align(pid, "LEFT"))
 
     def _cover_labels(self, blocks):
         """표지 개요 상자의 ○ 줄 두세 글자 이름표도 네 글자 폭으로 — 본문과 같은 규칙(지금까지 정돈 --all만 맞췄음, 평가 2026-11-09)."""
@@ -345,7 +375,7 @@ class RulesPart:
                 continue
             runs = [r for cp in cell_paras(table_grid(para_tables(proto)[0])[0][4]) for r in indexed_runs(cp)]
             font = next((self.styles.char.get(r.get("charPrIDRef"), {}).get("font") for r in runs), None)
-            k = max(1, round(self.metrics.em(font, " ") / FW_EM))
+            sp = self.metrics.em(font, " ") or 0.5
             target = self._label_em("가가가가", font)
             lines = b["text"].split(NL)
             for i, line in enumerate(lines):
@@ -353,9 +383,9 @@ class RulesPart:
                 m = LABEL_RE.match(body) if um and marker_level(line) == 2 else None
                 if not m:
                     continue
-                core = m.group("core").strip().replace(" ", FW * k)
-                core = spread(core, max(0, int(round((target - self._label_em(core, font)) / FW_EM))))
-                lines[i] = f"{pre}{m.group('b1') or ''}({core}){m.group('b2') or ''}{FW * k}{body[m.end():].lstrip(' ' + FW)}"
+                core = m.group("core").strip()
+                core = spread(core, max(0, int(round((target - self._label_em(core, font)) / sp))))
+                lines[i] = f"{pre}{m.group('b1') or ''}({core}){m.group('b2') or ''} {body[m.end():].lstrip(' ⎵⍽')}"
             blocks[n] = dict(b, text=NL.join(lines))
 
     def _label_bold(self, idx):
@@ -377,10 +407,6 @@ class RulesPart:
         runs = indexed_runs(self.protos[idx])
         fonts = [self.styles.char.get(r.get("charPrIDRef"), {}).get("font") for r in runs]
         return next((f for f in reversed(fonts) if f), None)
-
-    def _fw_per_space(self, run):
-        font = self.styles.char.get(run.get("charPrIDRef"), {}).get("font")
-        return max(1, round(self.metrics.em(font, " ") / FW_EM))
 
     def _label_em(self, core, font):
         return sum(FW_EM if ch == FW else self.metrics.em(font, ch) for ch in core)
@@ -419,27 +445,8 @@ class RulesPart:
             if len(lines) < 2 or sum(c[1] for c in chs[:k]) > body_w * 0.4:
                 continue
             by_colon = bool(colons and label_colon(text))
-            # 쌍점 뒤 첫 글자까지의 보통 빈칸은 고정폭 빈칸으로(첫 줄이 양쪽 정렬로 늘어나도 위치가 변하지 않게)
-            pos = 0
-            for r in indexed_runs(p):
-                t = run_text(r)
-                start, pos = pos, pos + len(t)
-                if start >= k:
-                    break
-                cut = min(len(t), k - start)
-                new = t[:cut].replace(" ", FW * self._fw_per_space(r)) + t[cut:]
-                if new != t and len(r) == 1:
-                    set_run_text(r, new, self.tab_proto)
-            k = content_at(para_text(p))
-            self._split_run_at(p, k)  # '항목명 : '·'(이름표) '와 내용을 다른 조각으로(내용만 자간 조정되게)
-            chs, lines = lay.para_lines(p, body_w)
-            hang = sum(c[1] for c in chs[:k])
-            text = para_text(p)
+            hang = sum(c[1] for c in chs[:k])  # 쌍점·이름표 뒤 첫 글자까지의 폭(보통 빈칸 그대로 — 사람이 Shift+Tab으로 맞추는 자리)
             cur = -self.styles.para.get(p.get("paraPrIDRef"), {}).get("intent", 0)
-            if k < len(chs) and text[k] in "「『" and -0.02 * chs[k][1] <= cur - hang <= 0.5 * chs[k][1]:
-                # 낫표를 반 칸 당긴 줄(fit.pull_corners)은 낫표 칸이 내어쓰기보다 앞에 있다 — 있던 내어쓰기를 그대로 둔다
-                # (다시 재면 둘째 줄이 당긴 만큼 앞으로 와 낫표 획과 어긋남, 되풀이해도 같게 2026-11-04)
-                continue
             k2 = next((i + 1 for i in range(len(text) - 1, k, -1) if text[i] in ARROWS), 0)
             while k2 and k2 < len(text) and text[k2] in " ⎵⍽":
                 k2 += 1
@@ -515,7 +522,7 @@ class RulesPart:
                 st, pos = pos, pos + len(t)
                 if t.strip() and st >= head and r.find(T("hp:tbl")) is None:
                     sp = self.styles.char.get(r.get("charPrIDRef"), {}).get("spacing", 0)
-                    if PROFILE["spacing_min_pct"] <= sp <= PROFILE["spacing_max_pct"]:
+                    if PROFILE["spacing_min_pct"] <= sp <= OLD_WIDEN:
                         row["sp"][sp] = row["sp"].get(sp, 0) + len(t)
 
         def table(key):
@@ -562,14 +569,12 @@ class RulesPart:
                             and pp.get("line") != lines[lv]):
                         p.set("paraPrIDRef", self.hedit.para_line(pid, lines[lv]))
                         n_line += 1
-                    pos, head, hit = 0, head_length(para_text(p)), False
-                    for r in para_runs(p):
-                        t = run_text(r)
-                        st, pos = pos, pos + len(t)
+                    hit = False
+                    for r in para_runs(p):  # 머리 기호·낫표 앞 글자에 따로 준 자간(-25·-50% — v2.17까지)도 함께 한 값으로
                         cid = r.get("charPrIDRef")
                         sp = self.styles.char.get(cid, {}).get("spacing", 0)
-                        if (lv in sps and t.strip() and st >= head and r.find(T("hp:tbl")) is None and sp != sps[lv]
-                                and PROFILE["spacing_min_pct"] <= sp <= PROFILE["spacing_max_pct"]):
+                        if (lv in sps and run_text(r) and r.find(T("hp:tbl")) is None and sp != sps[lv]
+                                and sp <= OLD_WIDEN):
                             r.set("charPrIDRef", self.hedit.char_spacing(cid, sps[lv]))
                             hit = True
                     n_sp += hit
@@ -618,6 +623,135 @@ class RulesPart:
         if per:
             self.fit_base["base_line"] = ",".join(f"{lv}:{max(set(ls), key=ls.count)}" for lv, ls in sorted(per.items()))
         return n
+
+    # ------------------------------------------------------------ 줄 사이 띄움: 빈 줄로만(v2.18)
+    def find_blank_rhythm(self):
+        """이 문서가 ○ 묶음 사이를 좁은 빈 줄로 띄우는 문서인가 — 기본 양식, 또는 그 양식으로 만든 문서(만든 표시 gap=blank)를 견본으로 쓸 때.
+        v2.17까지 만든 문서(○ 위 6·3pt)는 문단 위·아래 간격을 없애고 같은 방식으로. 그 밖의 견본은 견본이 띄운 방식 그대로(견본 먼저)."""
+        from plan_text import _is_bundled_basic
+        if _is_bundled_basic(self.pkg):
+            return True
+        meta = read_doc_meta(self.pkg)
+        if meta.get("gap") == "blank":
+            return True
+        # 만든 표시가 없어도(표시가 생기기 전 판, 표시를 잃은 파일) ○ 문단이 고정폭 빈칸으로 시작하고 위 간격이 앞 판 값이면 앞 판이 만든 문서
+        heads = sum(1 for p in self.protos if not para_tables(p) and marker_level(para_text(p)) == 2)
+        if not meta.get("made") and (heads < 2 or self.fixed_heads < heads / 2):
+            return False
+        prevs = {self.styles.para.get(p.get("paraPrIDRef"), {}).get("prev", 0) for p in self.protos
+                 if not para_tables(p) and marker_level(para_text(p)) == 2}
+        if not prevs or not prevs <= {300, 600}:
+            return False
+        for p in self.protos:
+            self._no_gap(p)
+        return True
+
+    def _no_gap(self, p):
+        """문단 위·아래 간격을 0으로."""
+        pid = p.get("paraPrIDRef")
+        for key in ("prev", "next"):
+            if self.styles.para.get(pid, {}).get(key, 0):
+                pid = self.hedit.para_margin(pid, key, 0)
+        p.set("paraPrIDRef", pid)
+
+    def _pitch(self, p):
+        """빈 줄 하나의 높이(1/100pt)."""
+        size = max((self.styles.char.get(r.get("charPrIDRef"), {}).get("size", 10) for r in para_runs(p)), default=10) * 100
+        pp = self.styles.para.get(p.get("paraPrIDRef"), {})
+        return size * pp.get("line", 160) / 100 if pp.get("line_type", "PERCENT") == "PERCENT" else size
+
+    def blank_para(self, kind):
+        """새 빈 줄 문단: 'line' 한 줄 빈 줄(□ 사이와 같은 모양), 'narrow' 좁은 빈 줄(글자 8pt·줄 간격 100%). 사람이 한글에서 Enter로 넣은 빈 줄과
+        똑같아 지우거나 더할 수 있다 — 문단 위·아래 간격으로 띄우지 않는다(사용자 2026-12-17 '줄간은 새줄이나 줄간격 넓히기로')."""
+        if kind == "narrow":
+            small = [(self._pitch(p), i) for i, p in enumerate(self.protos) if is_blank(p) and self._pitch(p) <= NARROW_MAX]
+            if small:
+                p = self.clone(min(small)[1], "좁은 빈 줄")
+                self._no_gap(p)
+                return p
+        sp = self._block_spacer()
+        if sp is not None:
+            p = self.clone(sp, "빈 줄")
+        else:  # 빈 줄이 하나도 없는 견본 — 본문 글 문단 모양을 빌려 글만 비움
+            i = next((i for i, q in enumerate(self.protos) if not para_tables(q) and not para_pics(q) and marker_level(para_text(q)) in (2, 3)),
+                     next((i for i, q in enumerate(self.protos) if not para_tables(q) and not para_pics(q) and para_text(q).strip()), None))
+            if i is None:
+                return None
+            p = self.clone(i, "빈 줄")
+            for r in para_runs(p)[1:]:
+                p.remove(r)
+            for ch in list(para_runs(p)[0]):
+                para_runs(p)[0].remove(ch)
+            set_run_text(para_runs(p)[0], "")
+            p.set("paraPrIDRef", self.hedit.para_margin(self.hedit.para_hang(p.get("paraPrIDRef"), 0), "left", 0))
+        self._no_gap(p)
+        p.set("pageBreak", "0")
+        if kind == "narrow":
+            for r in para_runs(p):
+                cid = r.get("charPrIDRef")
+                r.set("charPrIDRef", self.hedit.char_size(cid, NARROW_PT - self.styles.char.get(cid, {}).get("size", 10)))
+            p.set("paraPrIDRef", self.hedit.para_line(p.get("paraPrIDRef"), 100))
+        return p
+
+    def gap_lines(self, out):
+        """줄 사이를 띄울 자리에 빈 줄을 넣는다(문단 위·아래 간격은 쓰지 않음 — v2.18). 이미 빈 줄이 있거나 쪽 나눔 바로 앞이면 넣지 않는다.
+        - ○ 묶음 사이(□ 제목 바로 밑 첫 ○는 빼고)·Ⅰ. 장 제목 밑·참고 머리표 밑: 좁은 빈 줄(기본 양식 — 올린 견본은 견본 방식대로, 참고 머리표
+          밑에 글이 바로 오는데 반 줄도 안 띄워져 있으면 좁은 빈 줄 — 사용자 '참고상자 아래 바로 글이 전개될 경우 공간이 어느정도 있어야')
+        - ■ 표 제목 위: 앞이 표(와 그 ※)면 한 줄 빈 줄(사용자 2026-11-26 수정본), 앞이 글이면 좁은 빈 줄
+        - 표 바로 밑 글: 좁은 빈 줄(사용자 2026-11-04 '표 밑에 동그라미가 그대로 붙는 현상 제거')
+        - 참고 근거법령: 법령 사이 한 줄('법과 법 사이는 한줄 띄우기'), 조 사이 좁은 빈 줄, 판례·해석례 사건 사이 좁은 빈 줄."""
+        want = getattr(self, "gap_before", {})
+        res, made = [], {"line": 0, "narrow": 0}
+        for k, p in enumerate(out):
+            prev = res[-1] if res else None
+            kind = None
+            if prev is not None and not is_blank(prev) and not is_blank(p) and p.get("pageBreak") != "1":
+                kind = self._gap_kind(res, prev, p, out[k + 1:k + 5], want.get(p))
+            blank = self.blank_para(kind) if kind else None
+            if blank is not None:
+                res.append(blank)
+                made[kind] += 1
+            res.append(p)
+        if made["line"] or made["narrow"]:
+            self.warn(f"줄 사이는 빈 줄로 띄웠습니다(좁은 빈 줄 {made['narrow']}곳·한 줄 빈 줄 {made['line']}곳 — ○ 묶음 사이·표와 글 사이 등, "
+                      "한글에서 지우거나 더할 수 있음).")
+        return res
+
+    def _gap_kind(self, res, prev, p, after, want):
+        rhythm = getattr(self, "blank_rhythm", False)
+        text = para_text(p)
+        table = bool(para_tables(p))
+        if self._is_ref_head(prev):
+            if rhythm:
+                return "narrow"
+            if table or UNIT_RE.match(text) or text.lstrip().startswith(TABLE_TITLE_MARK):
+                return None
+            pa, pb = (self.styles.para.get(x.get("paraPrIDRef"), {}) for x in (prev, p))
+            om = para_tables(prev)[0].find(T("hp:outMargin"))
+            have = pa.get("next", 0) + (int(om.get("bottom", "0")) if om is not None else 0) + pb.get("prev", 0)
+            line = pb.get("line", 160) if pb.get("line_type", "PERCENT") == "PERCENT" else 160
+            return "narrow" if have < self._main_pt(p) * line / 2 else None
+        if want:
+            return want
+        if rhythm and self._is_chapter_head(prev):
+            return "narrow"
+        if table:
+            return None
+        if is_table_title(p, after):
+            j = len(res) - 1
+            while j >= 0 and not para_tables(res[j]) and marker_level(para_text(res[j])) == 4:
+                j -= 1  # 표 뒤 ※·* 설명 줄은 표에 딸린 줄
+            if j >= 0 and para_tables(res[j]):
+                return "line"
+            return "narrow" if marker_level(para_text(prev)) != 1 else None
+        if para_tables(prev):
+            t = para_tables(prev)[0]
+            pos = t.find(T("hp:pos"))
+            if t in self.flow_tables or (Fitter._is_data_table(t) and pos is not None and pos.get("treatAsChar") != "1"):
+                return None if UNIT_RE.match(text) or marker_level(text) == 4 else "narrow"
+        if rhythm and marker_level(text) == 2 and marker_level(para_text(prev)) != 1:
+            return "narrow"
+        return None
 
     def fit_line_mark(self):
         """맞춤을 끝낸 문서에 수준(□ ○ - *)마다 남은 줄 간격 값들 — '1:150|170,2:140'. 이 문서를 다시 견본으로 쓸 때 그 밖의 값이
@@ -671,22 +805,6 @@ class RulesPart:
             if tc in self.image_cells or (bf is not None and bf.find(".//" + T("hc:img")) is not None):
                 return True
         return False
-
-    def date_gap(self):
-        """날짜·부서 줄 아래를 DATE_NEXT(1pt) 띄운다(사용자 2026-11-05 '날짜 부서 이름 들어가는 줄 아래 여백을 조금만 더') —
-        첫 날짜 줄이고 바로 아래가 표(요약 상자)일 때만. 이미 그만큼 띄웠으면 그대로. 바꿨으면 1."""
-        ps = [x for x in self.sec if x.tag == T("hp:p")]
-        for k, p in enumerate(ps[:12]):  # 표지(문단 5개)가 앞에 있어도(옛 판은 6문단까지만 봐 표지 문서는 빠졌음, 2026-11-11)
-            if para_tables(p) or not DATE_LINE_RE.match(para_text(p)):
-                continue
-            if k + 1 >= len(ps) or not para_tables(ps[k + 1]):
-                return 0
-            pid = p.get("paraPrIDRef")
-            if self.styles.para.get(pid, {}).get("next", 0) >= DATE_NEXT:
-                return 0
-            p.set("paraPrIDRef", self.hedit.para_margin(pid, "next", DATE_NEXT))
-            return 1
-        return 0
 
     def _ref_sole_tables(self, ps):
         """참고 자체가 표인 곳의 그 표 문단들(사용자 2026-11-05 '참고 자체가 표이고 그 타이틀이 표의 타이틀인 경우 검은색 네모
@@ -1006,6 +1124,7 @@ class RulesPart:
         - '○「법」 제39조(…) ① …'처럼 이름과 조문을 한 줄에 쓰면 이름 줄과 조 줄로 나눔. ※·* 줄과 표는 그대로.
         견본이 조문 상자(제목 걸친 상자)를 쓰면 그 상자 블록은 그대로 둔다(따르는 차례 — 견본 먼저)."""
         self.law_paras, self.law_notes = {}, set()
+        self.gap_before = {}  # 문단 → 그 앞에 둘 빈 줄 종류(gap_lines가 넣음)
         name_re = re.compile(r"[「<〈《]")
         split_re = re.compile(r"[ ⎵⍽]*(?=제\d+조|\[별표|<별표|〔별표)")
         # 기본 ○ 자리: 문서의 첫 ○ 줄 모양(왼쪽 여백·내어쓰기)
@@ -1077,8 +1196,9 @@ class RulesPart:
                 pid = self.hedit.para_margin(p.get("paraPrIDRef"), "left", o_left)
                 pid = self.hedit.para_hang(pid, 0)
                 name_pt = self._main_pt(p)
-                if ref_names:  # 두 번째 법령부터 위를 조문 글 한 줄만큼(쪽 맨 위에서는 한글·어림 모두 위 여백을 두지 않음)
-                    pid = self.hedit.para_margin(pid, "prev", int(round((name_pt - 1) * LAW_LINE * LAW_NAME_GAP)))
+                if ref_names:  # 두 번째 법령부터 위에 한 줄 빈 줄('법과 법 사이는 한줄 띄우기')
+                    self.gap_before[p] = "line"
+                pid = self.hedit.para_margin(pid, "prev", 0)
                 p.set("paraPrIDRef", self.hedit.para_keep_next(pid))
                 kinds.append((p, "name"))
                 res.append(p)
@@ -1105,8 +1225,10 @@ class RulesPart:
             size = self._main_pt(p)
             step = lvl if lvl is not None else dot_lvl
             pid = self.hedit.para_margin(p.get("paraPrIDRef"), "left", int(round(o_x1 + (step or 0) * size * 100)))
-            # 위 여백: 항·호·목 1pt, 법령 이름 바로 밑 첫 조 2pt, 같은 법령의 두 번째 조부터는 조 묶음이 보이게 더(사용자 2026-11-18)
-            pid = self.hedit.para_margin(pid, "prev", 100 if step is not None else 200 if first_article else LAW_ARTICLE_GAP)
+            # 같은 법령의 두 번째 조부터는 조 묶음이 보이게 위에 좁은 빈 줄(사용자 2026-11-18 '조와 조 사이는 간격 띄우기')
+            if step is None and not first_article:
+                self.gap_before[p] = "narrow"
+            pid = self.hedit.para_margin(pid, "prev", 0)
             pid = self.hedit.para_line(pid, LAW_LINE)
             kinds.append((p, "item" if step is not None else "article"))
             if step is None:
@@ -1136,7 +1258,7 @@ class RulesPart:
         "reason": …}, plan_text가 '- 머리 줄'과 '(판결요지) …' 줄로 펼침)을 참고 쪽 인용 모양으로(받은 요청 2026-11-22 15번):
         - 머리 줄 '- 대법원 …'은 '-'를 내어 써서 '대법원' 앞끝선 = '(판결요지' 앞끝선 = 둘째 줄 자리(○ 글자 자리), 다음 줄과 함께
         - (판결요지)·(질의)·(회신)·(이유) 줄은 가운데점 없이 그 자리에서, 둘째 줄도 같은 자리, 이름표는 글자 그대로
-        - 사건 묶음 사이(판례·유권해석 사이 포함) 반 줄, 글자는 본문 ○보다 1pt 작게, 줄 간격 160%
+        - 사건 묶음 사이(판례·유권해석 사이 포함) 좁은 빈 줄, 글자는 본문 ○보다 1pt 작게, 줄 간격 160%
         - 원문 인용이라 근거법령 조문처럼 자간으로만 끝선(줄 바꿈 넣기·끝 줄 내리기·벌어진 줄 알림 없음 — law_paras)."""
         if not getattr(self, "case_paras", None):
             return out
@@ -1162,7 +1284,6 @@ class RulesPart:
             pp = self.styles.para.get(p.get("paraPrIDRef"), {})
             x = x0 if x0 is not None else pp.get("left", 0) - pp.get("intent", 0)
             pid = self.hedit.para_align(self.hedit.para_line(p.get("paraPrIDRef"), CASE_LINE), "JUSTIFY")
-            size = self._main_pt(p)
             if kind == "head":
                 text = para_text(p)
                 ws = len(text) - len(text.lstrip(" ⎵⍽"))
@@ -1171,17 +1292,18 @@ class RulesPart:
                 k = len(split_marker(para_text(p))[0])
                 w = int(round(sum(c[1] for c in lay.chars(p)[:k])))
                 pid = self.hedit.para_hang(self.hedit.para_margin(pid, "left", max(0, x - w)), w)
-                pid = self.hedit.para_margin(pid, "prev", int(round(size * CASE_LINE / 2)))  # 사건 묶음 사이 반 줄
+                pid = self.hedit.para_margin(pid, "prev", 0)
+                self.gap_before[p] = "narrow"  # 사건 묶음 사이
                 pid = self.hedit.para_keep_next(pid)
                 heads += 1
             else:
                 pid = self.hedit.para_hang(self.hedit.para_margin(pid, "left", x), 0)
-                pid = self.hedit.para_margin(pid, "prev", 100)
+                pid = self.hedit.para_margin(pid, "prev", 0)
             p.set("paraPrIDRef", pid)
             self.law_paras[p] = x
         if heads:
             self.warn(f"판례·해석례 발췌 {heads}건은 인용 모양으로 두었습니다(머리 줄의 '-'를 내어 써서 요지와 앞끝선을 맞춤, 이름표는 글자 그대로, "
-                      f"{body_pt - 1:g}pt·줄 간격 {CASE_LINE}%, 사건 사이 반 줄).")
+                      f"{body_pt - 1:g}pt·줄 간격 {CASE_LINE}%, 사건 사이 좁은 빈 줄).")
         return out
 
     def _body_font_of(self, p):
@@ -1236,55 +1358,6 @@ class RulesPart:
         if hits:
             self.warn(f"참고 근거법령 아래 ‘※ 출처’ 줄 {len(hits)}개 — 출처 줄은 쓰지 않습니다(사용자 원칙 2026-11-22). 계획에서 빼 주세요.")
         return len(hits)
-
-    def ref_head_gaps(self, out):
-        """참고 머리표 바로 밑에서 글이 시작하면 머리표와 첫 줄 사이를 그 글 줄 높이의 반 줄 이상 띄운다 — 밑에 표(·■ 제목·단위 줄)가
-        오면 지금처럼 붙여 둠(받은 요청 2026-11-22 13번, 사용자 '참고 상자 아래 표상자가 붙고 그 안에 본문이 붙으면 가까워도 좋지만,
-        참고상자 아래 바로 글이 전개될 경우 공간이 어느정도 있어야'). 머리표 문단 아래 여백 + 표 바깥 아래 여백 + 글 위 여백이
-        반 줄보다 작을 때만 글 위 여백을 늘린다. 늘린 곳 수."""
-        n = 0
-        for a, b in zip(out, out[1:]):
-            if not self._is_ref_head(a) or para_tables(b) or is_blank(b):
-                continue
-            text = para_text(b)
-            if UNIT_RE.match(text) or text.lstrip().startswith(TABLE_TITLE_MARK):
-                continue
-            pa = self.styles.para.get(a.get("paraPrIDRef"), {})
-            pb = self.styles.para.get(b.get("paraPrIDRef"), {})
-            om = para_tables(a)[0].find(T("hp:outMargin"))
-            have = pa.get("next", 0) + (int(om.get("bottom", "0")) if om is not None else 0) + pb.get("prev", 0)
-            line = pb.get("line", 160) if pb.get("line_type", "PERCENT") == "PERCENT" else 160
-            half = int(round(self._main_pt(b) * line / 2))  # 1/100pt — 글자 크기 × 줄 간격의 반
-            if have < half:
-                b.set("paraPrIDRef", self.hedit.para_margin(b.get("paraPrIDRef"), "prev", pb.get("prev", 0) + half - have))
-                n += 1
-        if n:
-            self.warn(f"참고 머리표 바로 밑에서 글이 시작하는 {n}곳은 머리표와 첫 줄 사이를 반 줄 띄웠습니다(밑에 표가 오면 붙여 둠).")
-        return n
-
-    def table_gaps(self, out):
-        """표(와 그 뒤 ※·* 설명 줄) 바로 뒤에 다음 표의 ■ 제목이 오면 사이에 빈 줄 하나를 둔다 — 참고·본문 모두(사용자 2026-11-26
-        수정본: 한 참고 안 두 표 사이에 빈 줄을 넣음, 물음 '참고와 본문 모두'). 빈 줄은 참고 쪽 채우기가 덩어리를 모을 때 쓰는 것과 같은
-        모양(_block_spacer). 참고 머리표 바로 밑 ■은 그대로. 넣은 곳 수."""
-        sp = self._block_spacer()
-        if sp is None:
-            return 0
-        n, k = 0, 1
-        while k < len(out):
-            p = out[k]
-            if out[k].get("pageBreak") == "1" or not is_table_title(p, out[k + 1:k + 5]):
-                k += 1
-                continue
-            j = k - 1
-            while j >= 0 and not para_tables(out[j]) and marker_level(para_text(out[j])) == 4:
-                j -= 1  # 표 뒤 ※·* 설명 줄은 표에 딸린 줄
-            prev = out[j] if j >= 0 else None
-            if prev is not None and para_tables(prev) and not self._is_ref_head(prev):
-                out.insert(k, self.clone(sp, "표 사이 빈 줄"))
-                n += 1
-                k += 1
-            k += 1
-        return n
 
     def table_titles(self, out):
         """본문 자료 표(머리 줄이 있는 여러 줄·여러 칸 표)는 ■ 제목을 단다(사용자 원칙 2026-11-04 '이 표는 제목이 없군요
@@ -1356,7 +1429,7 @@ class RulesPart:
     # ------------------------------------------------------------ 부연설명 괄호 작게
     def small_notes(self):
         """설명 문단은 설명하는 글(바로 위 □·○·-·· 문단)보다 작게(사용자 원칙 2026-11-02): * 풀이·※ 참고 모두 **2pt**
-        작게(v1.1). 설명 문단은 아래 간격을 3pt 이상 둬 작아진 글자 뒤 줄이 붙어 보이지 않게 한다. 표 바로 뒤 ※·*는 fit이
+        작게(v1.1). 표 바로 뒤 ※·*는 fit이
         표 글자 기준(1pt 작게)으로 맞추므로 건너뛴다. 조각마다 크기 차이(작게 한 괄호 등)는 그대로 두고 문단 전체를 같은
         만큼 옮긴다. 견본이 이미 그만큼 작으면 그대로."""
         def main_size(p):
@@ -1366,7 +1439,7 @@ class RulesPart:
             sizes = [s for s in sizes if s]
             return max(set(sizes), key=sizes.count) if sizes else 0
 
-        changed, gapped, parent, after_table = 0, 0, 0, False
+        changed, parent, after_table = 0, 0, False
         for p in self.sec:
             if p.tag != T("hp:p") or p in self.law_notes:  # 참고 근거법령 아래 ※ 출처는 law_refs가 조문 기준으로 맞춤
                 continue
@@ -1389,19 +1462,12 @@ class RulesPart:
                             continue
                         r.set("charPrIDRef", self.hedit.char_size(r.get("charPrIDRef"), delta))
                     changed += 1
-                if True:  # * 풀이·※ 참고 모두(v1.1)
-                    pid = p.get("paraPrIDRef")
-                    if self.styles.para.get(pid, {}).get("next", 0) < NOTE_STAR_GAP:
-                        p.set("paraPrIDRef", self.hedit.para_margin(pid, "next", NOTE_STAR_GAP))
-                        gapped += 1
                 continue
             after_table = False
             if lvl in (1, 2, 3):
                 parent = main_size(p) or parent
         if changed:
             self.warn(f"*·※ 설명 {changed}문단을 설명하는 글보다 작게(* {NOTE_STAR_PT}pt·※ {NOTE_REF_PT}pt) 했습니다(견본이 달랐음).")
-        if gapped:
-            self.warn(f"*·※ 설명 {gapped}문단 아래를 {NOTE_STAR_GAP // 100}pt 띄웠습니다(작은 글자 뒤 줄이 붙어 보이지 않게).")
 
     def small_parens(self, delta):
         """○·- 항목 글 속 부연설명 괄호(괄호와 그 안의 글)를 delta pt 작게 한다(사용자 원칙, 2026-10-31).
@@ -1458,137 +1524,6 @@ class RulesPart:
                 changed += 1
         if changed:
             self.warn(f"부연설명 괄호를 {delta}pt 작게 했습니다(○·- 항목 {changed}곳 — 첫머리 이름표·(안)·요일은 그대로).")
-
-    # ------------------------------------------------------------ 따옴표 붙이기
-    def _tight_deltas(self, text, font):
-        """글자마다 줄일 자간(%): 한 글자 폭이라 벌어져 보이는 따옴표·낫표·가운데점을 붙인다(빈 쪽만큼, 표시는 겹치지 않게).
-        - 닫는 ’ ”·」: 그 글자를 -50%(오른쪽 빈 곳을 줄임)
-        - 여는 ‘ “·「: 표시가 칸 오른쪽이라 그 글자를 줄이면 다음 글자가 표시를 덮음 → 앞 글자를 줄임
-          (「 앞이 낱말이면 -40%, 빈칸이면 빈칸 -50%·그 앞 글자 -20%. 고정폭 빈칸·여는 괄호 뒤는 그대로 — 머리 기호·이름표 뒤 줄 맞춤 유지)
-        - 낱말 사이 ·ㆍ(홍보·안내): 앞 글자와 점을 -25%씩(양쪽 빈 곳을 같게 줄임). 머리 기호로 쓴 '· '는 그대로"""
-        d = [0] * len(text)
-        quotes = self.metrics.em(font, "’") >= 0.9
-        tight = font in TIGHT_FONTS
-        for i, ch in enumerate(text):
-            prev = text[i - 1] if i > 0 else None
-            nxt = text[i + 1] if i + 1 < len(text) else None
-            if quotes and ch in QUOTES:
-                if ch not in OPEN_QUOTES:
-                    d[i] -= 50
-                elif prev is not None and prev not in QUOTES:
-                    d[i - 1] -= 50  # 조각 첫 글자인 여는 따옴표는 줄이지 않고 둔다
-            elif tight and ch == "」":
-                d[i] -= 50
-            elif tight and ch == "「" and prev is not None and prev not in FW + "([{<〈《“‘「":
-                d[i - 1] -= 50 if prev == " " else 40
-                if prev == " " and i > 1 and text[i - 2] not in " " + FW:
-                    d[i - 2] -= 20  # 빈칸은 -50%까지만 줄어 앞 글자도 조금(60pt 실측: 등 「 사이 0.84 → 0.6글자)
-            elif tight and ch in MID_DOTS and any(x is not None and x in MID_DOTS for x in (prev, nxt)):
-                # 생략 표시 ···(중점 세 개, 사용자 2026-11-15): 한 글자 폭 점이라 · · ·로 벌어짐 → 점마다 -50%(점 사이 반 글자),
-                # 글자에 붙여 쓴 첫 점은 앞 글자도 -25%(낱말 사이 가운데점과 같게)
-                d[i] -= 50
-                if prev is not None and prev not in MID_DOTS + " " + FW:
-                    d[i - 1] -= 25
-            elif tight and ch in MID_DOTS and prev not in (None, " ", FW) and nxt not in (None, " ", FW):
-                d[i - 1] -= 25
-                d[i] -= 25
-        return d
-
-    def tighten_quotes(self):
-        """따옴표(’ ”)·낫표(「」)·가운데점(·)이 한 글자 폭인 글꼴(휴먼명조)에서는 ’26.이 ’ 26.처럼, 「법」 등이 「 법」  등처럼,
-        홍보·안내가 홍보 · 안내처럼 벌어져 보인다. 빈 쪽 자간을 줄여 붙인다(사용자 원칙 1: 자간은 겹치지 않는 범위에서 조정,
-        낫표·가운데점은 사용자 요청 2026-11-01). 줄인 자간은 -50%를 넘지 않는다."""
-        mode = {}  # 문단 → 글자 수가 가장 많은 자간(이 단계가 줄인 조각을 알아보는 기준)
-        for r in list(self.sec.iter(T("hp:run"))):
-            text = run_text(r)
-            if r.find(T("hp:t")) is None or len(r) != 1 or not any(q in text for q in QUOTES + "「」" + MID_DOTS):
-                continue
-            c = self.styles.char.get(r.get("charPrIDRef"), {})
-            base = c.get("spacing", 0)
-            deltas = self._tight_deltas(text, c.get("font"))
-            if not any(deltas) or base <= -50:
-                continue
-            p = r.getparent()
-            if p not in mode:
-                count = {}
-                for x in para_runs(p):
-                    if x.find(T("hp:t")) is not None:
-                        sp = self.styles.char.get(x.get("charPrIDRef"), {}).get("spacing", 0)
-                        if sp >= PROFILE["spacing_min_pct"]:  # 이 단계가 줄인 조각(-25% 등)은 빼고 잼 — '중·동·서·남·북'처럼 줄인 글자가 많으면 -25 → -50이 됐음(평가 2026-11-09)
-                            count[sp] = count.get(sp, 0) + len(run_text(x))
-                mode[p] = max(count, key=count.get) if count else max(base, 0)
-            # 문단 보통 자간보다 이미 좁은 조각은 이 단계가 줄인 것 — 보통 자간에서 다시 재어 더 줄일 때만(되풀이해도 같게, 2026-11-04)
-            ref = max(base, mode[p])
-            cids = [self.hedit.char_spacing(r.get("charPrIDRef"), max(-50, ref + dl)) if dl and ref + dl < base else None
-                    for dl in deltas]
-            if not any(cids):
-                continue
-            pieces = []
-            for ch, cid in zip(text, cids):
-                if pieces and pieces[-1][1] == cid:
-                    pieces[-1] = (pieces[-1][0] + ch, cid)
-                else:
-                    pieces.append((ch, cid))
-            parent = r.getparent()
-            at = list(parent).index(r)
-            for k, (t, cid) in enumerate(pieces):
-                nr = self._mk(r, t)
-                if cid:
-                    nr.set("charPrIDRef", cid)
-                parent.insert(at + 1 + k, nr)
-            parent.remove(r)
-        self._tight_year_marks()
-
-    def _tight_year_marks(self):
-        """괄호·물결 바로 뒤 연도 표시 ’('(’26년 예산)', '’26.~’27.'): 휴먼명조 ’는 한 글자 폭에 점이 왼쪽에서 0.2글자 떨어져
-        '( ’26년'처럼 벌어져 보인다(사용자 2026-11-05 '괄호안에 ’26년 이런식으로 연도를 나타내면 간격이 넓다'). ’ 오른쪽 빈 곳은
-        tighten_quotes가 줄이고, 왼쪽은 앞 글자(괄호·물결)의 자간을 YEAR_MARK_PREV만큼 줄여 ’를 당긴다 — 잉크가 겹치지 않는 만큼
-        (글꼴 실측). 조각이 나뉘어 있어도 문단 글자 차례로 보고, 문단 보통 자간에서 재어 되풀이해도 같게. 바꾼 곳 수."""
-        n = 0
-        for p in self.sec.iter(T("hp:p")):
-            chars, count = [], {}
-            for r in para_runs(p):
-                if r.find(T("hp:t")) is None or len(r) != 1:
-                    chars.append((None, 0, ""))  # 조종·그림 조각은 끊김
-                    continue
-                sp = self.styles.char.get(r.get("charPrIDRef"), {}).get("spacing", 0)
-                for k, ch in enumerate(run_text(r)):
-                    chars.append((r, k, ch))
-                    count[sp] = count.get(sp, 0) + 1
-            if not count:
-                continue
-            mode = max(count, key=count.get)
-            hits = {}
-            for j in range(len(chars) - 2):
-                r, k, ch = chars[j]
-                r2, _, ch2 = chars[j + 1]
-                if r is None or r2 is None or ch not in YEAR_MARK_PREV or ch2 != "’" or not chars[j + 2][2].isdigit():
-                    continue
-                c = self.styles.char.get(r.get("charPrIDRef"), {})
-                if c.get("font") not in TIGHT_FONTS or self.metrics.em(self.styles.char.get(r2.get("charPrIDRef"), {}).get("font"), "’") < 0.9:
-                    continue
-                want = max(-50, mode + YEAR_MARK_PREV[ch])
-                if c.get("spacing", 0) > want:
-                    hits.setdefault(r, {})[k] = want
-            for r, ks in hits.items():
-                text = run_text(r)
-                pieces = []
-                for k, ch in enumerate(text):
-                    cid = self.hedit.char_spacing(r.get("charPrIDRef"), ks[k]) if k in ks else None
-                    if pieces and pieces[-1][1] == cid:
-                        pieces[-1] = (pieces[-1][0] + ch, cid)
-                    else:
-                        pieces.append((ch, cid))
-                parent = r.getparent()
-                at = list(parent).index(r)
-                for k, (t, cid) in enumerate(pieces):
-                    nr = self._mk(r, t)
-                    if cid:
-                        nr.set("charPrIDRef", cid)
-                    parent.insert(at + 1 + k, nr)
-                parent.remove(r)
-                n += len(ks)
-        return n
 
     # ------------------------------------------------------------ 번호·빈 줄
     def _proto_of(self, b):

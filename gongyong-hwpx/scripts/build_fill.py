@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """글 넣기(Builder의 일부): 견본 문단에 글·조각 넣기, 표 칸·줄·칸 수, 칸 배경 그림, 도표(flow)."""
 from build_base import *  # noqa: F401,F403 — 상수·공통 함수·BuildError
-from hwpx_lib import _base_head  # noqa: E402,F401 — 밑줄 이름은 *로 안 넘어옴
+from build_base import _png_jpeg_size  # noqa: E402 — 밑줄 이름은 *로 안 넘어옴
+from hwpx_lib import _base_head  # noqa: E402,F401
 import hashlib  # noqa: E402
 from style_profile import NO_IMAGE, TEXT_DEFAULTS, org_image  # noqa: E402
 
@@ -84,14 +85,13 @@ class FillPart:
         return set_run_text(r, text, self.tab_proto)
 
     def _nbsp(self, text, where):
-        """글 속 U+00A0·U+202F(줄 바꿈 안 되는 빈칸 글자)를 한글 묶음 빈칸(⍽ → hp:nbSpace)으로 바꾼다 — HY헤드라인M 같은
-        옛 글꼴에는 그 글자가 없어 한글이 네모로 보인다(사용자 제보 2026-11-05 '번호 뒤에 네모')."""
-        n = text.count(" ") + text.count(" ")
-        if not n:
-            return text
-        self.warn(f"{where}: 줄 바꿈 안 되는 빈칸 글자(U+00A0) {n}개는 한글 묶음 빈칸으로 바꿨습니다"
-                  "(HY헤드라인M 등에 그 글자가 없어 네모로 보임 — 계획에는 보통 빈칸이나 ⍽를 쓰세요).")
-        return text.replace(" ", "⍽").replace(" ", "⍽")
+        """글 속 빈칸은 모두 보통 빈칸(스페이스)으로 — 고정폭(⎵)·묶음(⍽) 빈칸은 사람이 고칠 때 보통 빈칸과 구별되지 않아 문서를 깨뜨린다
+        (사용자 2026-12-17). U+00A0·U+202F는 HY헤드라인M 같은 옛 글꼴에 없어 한글이 네모로 보이므로(사용자 제보 2026-11-05) 알린다."""
+        n = text.count("\u00a0") + text.count("\u202f")
+        if n:
+            self.warn(f"{where}: 줄 바꿈 안 되는 빈칸 글자(U+00A0) {n}개는 보통 빈칸으로 바꿨습니다"
+                      "(HY헤드라인M 등에 그 글자가 없어 네모로 보임 — 계획에는 보통 빈칸을 쓰세요).")
+        return plain_spaces(text)
 
     def fill_text(self, p, text, where, marker=True, cell=False):
         """견본 문단 p(복사본)의 글을 text로 바꾼다. 머리 기호와 조각 모양은 견본 것을 쓴다."""
@@ -121,17 +121,11 @@ class FillPart:
         new_runs = []
         pos = 0
         body_count = {}
-        # ○·- 같은 항목 기호 뒤 빈칸은 고정폭 빈칸으로: 양쪽 정렬 때 늘어나지 않아 괄호·내용이 위아래로 맞는다.
-        # 고정폭 빈칸은 1/4 글자라, 보통 빈칸 하나를 그 글꼴의 빈칸 폭만큼의 고정폭 빈칸으로 바꾼다.
-        # ※·*·· 뒤 빈칸도(두 줄 이상이면 첫 줄이 양쪽 정렬로 늘어나 ※ 뒤 첫 글자가 다른 ※ 줄과 어긋남 — 사용자 지적 2026-11-01)
-        fix_gap = use_marker and (marker_level(pre) in (2, 3) or mark in ("※", "*", "＊", "·", "ㆍ"))
+        # 기호 뒤 빈칸은 견본에 있는 그대로 — 기본 양식은 보통 빈칸(스페이스) 한 칸(v2.18, 옛 판은 고정폭 빈칸으로 바꿨음)
         for r, t in segs:
             start, end = pos, pos + len(t)
             if start < plen:
                 take = t[: plen - start]
-                if fix_gap and start + len(take) == plen:
-                    stripped = take.rstrip(" ")
-                    take = stripped + FW * (self._fw_per_space(r) * (len(take) - len(stripped)))
                 if swap and swap[0] in take:
                     take = take.replace(swap[0], swap[1], 1)
                     swap = None
@@ -152,8 +146,6 @@ class FillPart:
         bold = next((c[0] for c in cand if kind(c[0]) == "bold"), None)
         sup = next((c[0] for c in cand if kind(c[0]) == "sup"), None)
 
-        if self.keep_numbers:
-            body = NUMWORD_RE.sub("\\1\u237d", body)
         if self.colons:
             body = space_colons(body)
         unpaired = len(re.findall(r"\*\*", body)) % 2 or len(re.findall(r"\^\^", body)) % 2
@@ -673,10 +665,8 @@ class FillPart:
                         cm.set("right", "0")
             elif title and r == 0:
                 size_runs(tc, FLOW_TITLE_PT, bold)
-            elif r in (first, len(rows) - 1):  # 위·아래 빈 줄(글자 4pt, 1.5mm) — 아래 줄은 뒤가 글이면 flow_gaps가 6mm로
+            elif r in (first, len(rows) - 1):  # 위·아래 빈 줄(글자 4pt, 1.5mm)
                 sz.set("height", str(int(1.5 * HWPUNIT_PER_MM)))
-                if r == len(rows) - 1:
-                    self.flow_bottom.setdefault(tbl, []).append(sz)
                 size_runs(tc, 4)
             elif r in box_rows:  # 상자 줄의 빈 칸
                 size_runs(tc, FLOW_PT)
@@ -701,15 +691,6 @@ class FillPart:
                     found.add(tbl)
                     break
         return found
-
-    def flow_gaps(self, out):
-        """도표 바로 뒤가 글 문단(○ 등)이면 도표 아래를 6mm 띄운다(디자인 검토 권고 2026-11-01).
-        빈 줄·표가 뒤따르면 그대로 둔다(한글은 빈 줄 칸을 약 4mm보다 낮게 그리지 않음 — 실측)."""
-        for p, nxt in zip(out, out[1:]):
-            for tbl in para_tables(p):
-                if self.flow_bottom.get(tbl) and not para_tables(nxt) and para_text(nxt).strip():
-                    for sz in self.flow_bottom[tbl]:
-                        sz.set("height", str(int(6 * HWPUNIT_PER_MM)))
 
     def rebuild_rows(self, tbl, block, where):
         data = block["table"]

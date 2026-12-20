@@ -5,22 +5,23 @@ from fit_base import *  # noqa: F401,F403 — 상수·공통 함수(HWPUNIT_PER_
 
 class PageFit:
     # ------------------------------------------------------------ 쪽 맞춤
-    def spacer_kinds(self):
-        """견본의 빈 줄 문단 모양: {(문단모양, 글자모양): 높이}."""
-        kinds = {}
-        for p in self.b.protos:
-            if not is_blank(p):
-                continue
-            runs = para_runs(p)
-            if runs:
-                kinds[(p.get("paraPrIDRef"), runs[-1].get("charPrIDRef"))] = self.lay.para_height(p, self.body_w)[0]
-        return kinds
+    def spacers(self):
+        """쪽 맞춤이 줄 간격을 100%로 좁혀 볼 수 있는 빈 줄(□ 사이 한 줄 빈 줄) — 좁은 빈 줄은 빼고. 빈 줄이 한 가지뿐인 올린 견본은 그대로 둔다."""
+        kinds = {round(self.b._pitch(p)) for p in self.b.protos if is_blank(p)}
+        if not getattr(self.b, "blank_rhythm", False) and len(kinds) < 2:
+            return []
+        low = min(kinds, default=0)
+        return [p for p in self.paras() if is_blank(p) and para_runs(p) and self.b._pitch(p) > max(low, NARROW_MAX)
+                and self.st.para.get(p.get("paraPrIDRef"), {}).get("line_type") == "PERCENT"
+                and self.st.para.get(p.get("paraPrIDRef"), {}).get("line", 0) > SPACER_LINE]
 
     def heads(self):
         """큰 묶음의 첫 문단: Ⅰ.·□ 제목(바로 앞도 제목이면 그 앞 제목부터)과 참고 머리표(한 줄짜리 여러 칸 표).
         큰 묶음은 다음 큰 묶음 앞까지 — 가급적 한 쪽에 들어가게 한다(사용자 원칙 9, 2026-10-31)."""
         out, prev_head = set(), False
         for p in self.paras():
+            if is_blank(p):
+                continue  # Ⅰ. 제목·참고 머리표와 그 아래 □ 사이 좁은 빈 줄
             tables = para_tables(p)
             is_head = ((marker_level(para_text(p)) == 1 and not is_table_title(p)) if not tables
                        else tables[0].get("rowCnt") == "1" and tables[0].get("colCnt") != "1")
@@ -38,9 +39,9 @@ class PageFit:
         return len(used) * self.body_h * 10 + split + gaps, len(used)
 
     def fit_pages(self):
-        self.line_orig = getattr(self, "line_orig", {})
-        kinds = self.spacer_kinds()
-        narrow = min(kinds, key=kinds.get) if kinds else None
+        """본문 줄 간격(5%씩, 140%까지)·□ 사이 빈 줄·요약 상자 아래 빈 줄을 **문서 전체에 한 값으로** 바꿔 보고, 쪽 수가 줄거나 쪽 아래 큰 빈 곳·
+        두 쪽에 걸친 □ 묶음이 주는 것 가운데 가장 덜 바꾼 것을 고른다(쪽·묶음마다 다른 줄 간격을 주지 않음 — v2.18, 사람이 이어서 고칠 때
+        같은 종류 줄의 줄 간격이 모두 같게). 그래프 높이는 그래프마다."""
         segs, cur = [], []
         for p in self.paras():
             if p.get("pageBreak") == "1" and cur:
@@ -49,151 +50,142 @@ class PageFit:
             cur.append(p)
         if cur:
             segs.append(cur)
-        changed = []
-        for seg in segs:
-            spacers = []
-            if narrow:
-                for p in seg:
-                    runs = para_runs(p)
-                    if not is_blank(p) or not runs:
-                        continue
-                    k = (p.get("paraPrIDRef"), runs[-1].get("charPrIDRef"))
-                    if k in kinds and kinds[k] > kinds[narrow]:
-                        spacers.append(p)
-            texts = [p for p in seg if not para_tables(p) and para_text(p).strip()
-                     and self.st.para.get(p.get("paraPrIDRef"), {}).get("line_type") == "PERCENT"]
-            summary_gap = self._summary_gap(seg)
-            if getattr(self, "fixed_rhythm", False):
-                # 계획 line_pct로 본문 줄 간격을 정한 문서는 빈 줄·○ 위 간격도 그 박자대로 둔다(받은 글 2026-11-26 2번: 190% 의뢰서에서
-                # 쪽 맞춤이 빈 줄 15개를 100%로 좁힘) — 쪽 맞춤은 그래프 높이·묶음 나누기만
-                spacers, summary_gap = [], None
-            saved = {p: (p.get("paraPrIDRef"), [r.get("charPrIDRef") for r in para_runs(p)])
-                     for p in spacers + texts + ([summary_gap] if summary_gap is not None else [])}
-            for p, (pid, _) in saved.items():  # 줄이기 전 문단 모양 — 자리가 남는 마지막 본문 쪽은 되돌림(spread_pages)
-                self.line_orig.setdefault(p, pid)
-            figs = [(t, cells) for p in seg for t in para_tables(p) for cells in [self._figure_cells(t)] if cells]
-            fig_h = {el: int(el.find(T("hp:cellSz" if el.tag == T("hp:tc") else "hp:sz")).get("height", "0"))
-                     for t, cells in figs for el in [t, *cells]}
+        fixed = getattr(self, "fixed_rhythm", False)
+        # 계획 line_pct로 본문 줄 간격을 정한 문서는 빈 줄도 그대로 둔다(받은 글 2026-11-26 2번: 190% 의뢰서에서 쪽 맞춤이 빈 줄 15개를
+        # 100%로 좁힘) — 쪽 맞춤은 그래프 높이·묶음 나누기만
+        spacers = [] if fixed else self.spacers()
+        summary_gap = None if fixed or not segs else self._summary_gap(segs[0])
+        if summary_gap in spacers:
+            spacers.remove(summary_gap)
+        elif not getattr(self.b, "blank_rhythm", False):
+            summary_gap = None
+        texts = [p for p in self.paras() if not para_tables(p) and para_text(p).strip()
+                 and self.st.para.get(p.get("paraPrIDRef"), {}).get("line_type") == "PERCENT"]
+        paras = self.paras()
+        narrows = [] if fixed or not getattr(self.b, "blank_rhythm", False) else [  # ○ 묶음 사이 등 좁은 빈 줄
+            p for p in paras if is_blank(p) and self.b._pitch(p) <= NARROW_MAX]
+        saved = {p: (p.get("paraPrIDRef"), [r.get("charPrIDRef") for r in para_runs(p)])
+                 for p in spacers + texts + narrows + ([summary_gap] if summary_gap is not None else [])}
+        figs = [[(t, cells) for p in seg for t in para_tables(p) for cells in [self._figure_cells(t)] if cells] for seg in segs]
+        size_of = lambda el: el.find(T("hp:cellSz" if el.tag == T("hp:tc") else "hp:sz"))  # noqa: E731
+        fig_h = {el: int(size_of(el).get("height", "0")) for seg in figs for t, cells in seg for el in [t, *cells]}
 
-            def restore():
-                for p, (pid, cids) in saved.items():
-                    p.set("paraPrIDRef", pid)
-                    for r, c in zip(para_runs(p), cids):
-                        r.set("charPrIDRef", c)
-                for el, h in fig_h.items():
-                    el.find(T("hp:cellSz" if el.tag == T("hp:tc") else "hp:sz")).set("height", str(h))
+        def restore():
+            for p, (pid, cids) in saved.items():
+                p.set("paraPrIDRef", pid)
+                for r, c in zip(para_runs(p), cids):
+                    r.set("charPrIDRef", c)
 
-            def shrink_fig(t, cells, pct):
-                # 표가 한두 줄 넘쳐 거의 빈 쪽이 생길 때는 그 묶음의 그래프 높이를 줄인다(사용자 2026-11-04
-                # '이럴땐 그래프의 높이를 줄이면 되죠') — 그림 칸(크기에 맞춤 채우기)만 낮추고 그래프 제목 칸·너비는 그대로
-                cut = 0
-                for tc in cells:
-                    h = fig_h[tc]
-                    new = int(round(h * (100 - pct) / 100))
-                    tc.find(T("hp:cellSz")).set("height", str(new))
-                    cut += h - new
-                t.find(T("hp:sz")).set("height", str(fig_h[t] - cut))
+        def restore_figs(seg):
+            for t, cells in seg:
+                for el in [t, *cells]:
+                    size_of(el).set("height", str(fig_h[el]))
 
-            def shrink_spacers():
+        def shrink_fig(t, cells, pct):
+            # 표가 한두 줄 넘쳐 거의 빈 쪽이 생길 때는 그 묶음의 그래프 높이를 줄인다(사용자 2026-11-04
+            # '이럴땐 그래프의 높이를 줄이면 되죠') — 그림 칸(크기에 맞춤 채우기)만 낮추고 그래프 제목 칸·너비는 그대로
+            cut = 0
+            for tc in cells:
+                new = int(round(fig_h[tc] * (100 - pct) / 100))
+                size_of(tc).set("height", str(new))
+                cut += fig_h[tc] - new
+            size_of(t).set("height", str(fig_h[t] - cut))
+
+        lines_now = [self.st.para.get(saved[p][0], {}).get("line", 0) for p in texts]
+        body = max(set(lines_now), key=lines_now.count) if lines_now else 0  # 본문 줄 간격(가장 많이 쓴 값)
+        narrow = self.b.blank_para("narrow") if summary_gap is not None else None
+
+        def line_to(v):
+            # 본문 줄 간격(가장 많이 쓴 값)을 v로 낮추고, 그보다 넓은 줄(제목 250·190·170% 등)은 같은 폭(본문 − v)만큼만
+            # 낮춰 위계를 지킨다 — 옛 판은 v보다 넓은 줄을 모두 v로 맞춰 제목이 본문과 같아졌음(사용자 작업 2026-11-06)
+            for p in texts:
+                pid = saved[p][0]
+                cur = self.st.para.get(pid, {}).get("line", 0)
+                new = cur - (body - v) if cur >= body else (v if cur > v else cur)
+                if p in self.b.law_paras or p in self.b.law_notes:  # 참고 근거법령은 160%까지만(사용자 2026-11-18)
+                    new = max(new, min(cur, LAW_LINE_MIN))
+                if new != cur:
+                    p.set("paraPrIDRef", self.b.hedit.para_line(pid, new))
+
+        def apply(v, sp, summ, half=False):
+            restore()
+            if v != body:
+                line_to(v)
+            if sp:
                 # 한 줄 빈 줄을 좁은 빈 줄(8pt)로 바꾸면 □ 사이가 너무 좁다는 사용자 의견(2026-10-31)
                 # → 글자 크기는 두고 줄 간격만 100%로(14pt 기준 약 7.9mm → 4.9mm)
                 for p in spacers:
-                    pid = saved[p][0]
-                    if self.st.para.get(pid, {}).get("line_type") == "PERCENT" and \
-                            self.st.para.get(pid, {}).get("line", 0) > SPACER_LINE:
-                        p.set("paraPrIDRef", self.b.hedit.para_line(pid, SPACER_LINE))
+                    p.set("paraPrIDRef", self.b.hedit.para_line(saved[p][0], SPACER_LINE))
+            if summ:
+                # 요약 상자 아래 빈 줄(근거법령 위)만 좁은 빈 줄로 — 다른 □ 사이·○ 사이는 그대로(사용자 2026-11-05)
+                summary_gap.set("paraPrIDRef", narrow.get("paraPrIDRef"))
+                for r in para_runs(summary_gap):
+                    r.set("charPrIDRef", para_runs(narrow)[0].get("charPrIDRef"))
+            if half:
+                for p in narrows + ([summary_gap] if summ else []):
+                    for r in para_runs(p):
+                        cid = r.get("charPrIDRef")
+                        r.set("charPrIDRef", self.b.hedit.char_size(cid, -self.st.char.get(cid, {}).get("size", 8) / 2))
 
-            def line_to(v):
-                # 본문 줄 간격(가장 많이 쓴 값)을 v로 낮추고, 그보다 넓은 줄(제목 250·190·170% 등)은 같은 폭(본문 − v)만큼만
-                # 낮춰 위계를 지킨다 — 옛 판은 v보다 넓은 줄을 모두 v로 맞춰 제목이 본문과 같아졌음(사용자 작업 2026-11-06)
-                d = body - v
-                for p in texts:
-                    pid = saved[p][0]
-                    cur = self.st.para.get(pid, {}).get("line", 0)
-                    new = cur - d if cur >= body else (v if cur > v else cur)
-                    if p in self.b.law_paras or p in self.b.law_notes:  # 참고 근거법령은 160%까지만(사용자 2026-11-18)
-                        new = max(new, min(cur, LAW_LINE_MIN))
-                    if new != cur:
-                        p.set("paraPrIDRef", self.b.hedit.para_line(pid, new))
+        memo, narrow_set, spacer_set = {}, set(narrows), set(spacers)
 
-            def shrink_spacers2():
-                # 그래도 모자라면 □ 사이 빈 줄을 70%까지 — 표 위·아래 여백은 지키고 위쪽을 줄임(사용자 2026-11-05)
-                for p in spacers:
-                    pid = saved[p][0]
-                    if self.st.para.get(pid, {}).get("line_type") == "PERCENT" and \
-                            self.st.para.get(pid, {}).get("line", 0) > SPACER_LINE2:
-                        p.set("paraPrIDRef", self.b.hedit.para_line(pid, SPACER_LINE2))
+        def seg_best(k, v, sp, summ, half):
+            """묶음 k의 (나쁨, 쪽 수, 그래프 값, 그래프 안) — 지금 적용된 줄 간격에서. 그 묶음과 상관없는 선택은 다시 재지 않음."""
+            seg = segs[k]
+            key = (k, v, sp and any(p in spacer_set for p in seg), summ and k == 0, half and any(p in narrow_set for p in seg))
+            if key in memo:
+                return memo[key]
+            best = self.badness(seg) + (0, None)
+            for t, cells in figs[k]:
+                for pct in FIG_SHRINK:
+                    shrink_fig(t, cells, pct)
+                    bad, pages = self.badness(seg)
+                    if bad < best[0] - 1 or (abs(bad - best[0]) <= 1 and pct * FIG_COST < best[2]):
+                        best = (bad, pages, pct * FIG_COST, (t, cells, pct))
+                    restore_figs([(t, cells)])
+            memo[key] = best
+            return best
 
-            def shrink_summary():
-                # 요약 상자 아래 빈 줄(근거법령 위)만 좁힌다 — 다른 □ 사이·○ 간격은 그대로(사용자 2026-11-05)
-                pid = saved[summary_gap][0]
-                if self.st.para.get(pid, {}).get("line_type") == "PERCENT" and \
-                        self.st.para.get(pid, {}).get("line", 0) > SUMMARY_GAP_LINE:
-                    summary_gap.set("paraPrIDRef", self.b.hedit.para_line(pid, SUMMARY_GAP_LINE))
+        def score(v, sp, summ, half=False):
+            apply(v, sp, summ, half)
+            rows = [seg_best(k, v, sp, summ, half) for k in range(len(segs))]
+            cost = (body - v) + SPACER_COST * sp + SUMMARY_GAP_COST * summ + NARROW_HALF_COST * half + sum(r[2] for r in rows)
+            return sum(r[0] for r in rows), cost, sum(r[1] for r in rows), (v, sp, summ, half), [r[3] for r in rows]
 
-            def halve_prev():
-                # ○ 위 간격(묶음 구분)을 절반으로 — 표 제목·표 아래 여백보다 먼저 양보
-                for p in texts:
-                    pid = p.get("paraPrIDRef")
-                    pv = self.st.para.get(pid, {}).get("prev", 0)
-                    if pv >= 300 and marker_level(para_text(p)) == 2:  # ○ 줄만(날짜 줄·□·■ 제목은 그대로)
-                        p.set("paraPrIDRef", self.b.hedit.para_margin(pid, "prev", pv // 2))
-
-            # 덜 바꾸는 것부터: 줄 간격을 5%씩 낮춰 보고(사용자 지시 '줄간 조정'), 그다음 □ 사이 빈 줄 좁히기를 더한다
-            lines_now = [self.st.para.get(saved[p][0], {}).get("line", 0) for p in texts]
-            body = max(set(lines_now), key=lines_now.count) if lines_now else 0  # 본문 줄 간격(가장 많이 쓴 값)
-            top = body  # 비용·단계는 본문 줄 간격 기준(제목 줄은 같은 폭만큼만 따라 낮춤 — line_to)
-            steps = list(range(top - 5, self.min_line - 1, -5)) if top > self.min_line else []
-            # 바꾸는 정도(덜 바꿀수록 좋음): 줄 간격은 낮춘 %만큼, □ 사이 빈 줄 좁히기는 줄 간격 10%쯤으로 친다
-            # — 같은 쪽 수라면 본문 140%보다 '빈 줄 좁힘 + 155%'가 덜 답답하다(2026-10-31)
-            plans = [("그대로", 0, lambda: None)]
-            plans += [(f"줄 간격 {v}%", top - v, lambda v=v: line_to(v)) for v in steps]
-            for k, (t, cells) in enumerate(figs):
-                name = "그래프" if len(figs) == 1 else f"그래프({k + 1}번째)"
-                plans += [(f"{name} 높이 {v}% 줄임", v * FIG_COST, lambda t=t, cells=cells, v=v: shrink_fig(t, cells, v))
-                          for v in FIG_SHRINK]
-                # 그래프만으로 모자라면 줄 간격과 함께(가장 많이 줄인 그래프에 줄 간격 단계를 더함)
-                v = FIG_SHRINK[-1]
-                plans += [(f"{name} 높이 {v}% 줄임 + 줄 간격 {w}%", v * FIG_COST + top - w,
-                           lambda t=t, cells=cells, v=v, w=w: (shrink_fig(t, cells, v), line_to(w))) for w in steps]
-            if spacers:
-                plans.append(("□ 사이 빈 줄 조금 좁힘", SPACER_COST, shrink_spacers))
-                plans += [(f"□ 사이 빈 줄 조금 좁힘 + 줄 간격 {v}%", SPACER_COST + top - v,
-                           lambda v=v: (shrink_spacers(), line_to(v))) for v in steps]
-            low = steps[-1] if steps else None
-            if getattr(self, "fixed_rhythm", False):
-                low = None  # ○ 위 간격 절반도 하지 않음
-            extra = []  # 마지막 수단(표 위아래 여백은 지키고 위쪽을 더 줄임 — 사용자 2026-11-05): 쪽 수가 줄 때만 고른다
-            if low is not None:
-                extra.append((f"□ 사이 빈 줄 조금 좁힘 + 줄 간격 {low}% + ○ 위 간격 절반", SPACER_COST + top - low + PREV_HALF_COST,
-                              lambda v=low: (shrink_spacers(), line_to(v), halve_prev())))
-                if spacers:
-                    extra.append((f"□ 사이 빈 줄 더 좁힘 + 줄 간격 {low}% + ○ 위 간격 절반", SPACER2_COST + top - low + PREV_HALF_COST,
-                                  lambda v=low: (shrink_spacers2(), line_to(v), halve_prev())))
-            if summary_gap is not None:  # 모든 안에 '요약 상자 아래 빈 줄 좁힘'을 붙인 안을 더함(가장 싸게)
-                plans += [(("" if name == "그대로" else name + " + ") + "요약 상자 아래 빈 줄 좁힘", cost + SUMMARY_GAP_COST,
-                           lambda act=act: (act(), shrink_summary())) for name, cost, act in list(plans)]
-            best = None
-            self.lay.row_cache, self.lay.row_nocache = {}, {t for t, _ in figs}
-            for name, cost, act in plans:
-                restore()
-                act()
-                bad, pages = self.badness(seg)
-                if best is None or bad < best[0] - 1 or (abs(bad - best[0]) <= 1 and cost < best[4]):
-                    best = (bad, name, act, pages, cost)
-            for name, cost, act in extra:
-                restore()
-                act()
-                bad, pages = self.badness(seg)
-                if pages < best[3] and (bad < best[0] - 1):
-                    best = (bad, name, act, pages, cost)
-            self.lay.row_cache = None
-            restore()
-            best[2]()
-            if best[1] != "그대로":
-                changed.append(f"{best[1]}(어림 {best[3]}쪽)")
-        if changed:
-            self.notes.append("쪽이 애매하게 넘어가지 않도록 " + ", ".join(changed) + "으로 맞췄습니다.")
+        steps = [] if fixed or body <= self.min_line else list(range(body - 5, self.min_line - 1, -5))
+        self.lay.row_cache, self.lay.row_nocache = {}, {t for seg in figs for t, _ in seg}
+        best = None
+        for v in [body] + steps:
+            for sp in ([0, 1] if spacers else [0]):
+                for summ in ([0, 1] if summary_gap is not None else [0]):
+                    got = score(v, sp, summ)
+                    if best is None or got[0] < best[0] - 1 or (abs(got[0] - best[0]) <= 1 and got[1] < best[1]):
+                        best = got
+        if steps and narrows:  # 마지막 수단: 좁은 빈 줄을 반 높이로 — 쪽 수가 줄 때만
+            got = score(steps[-1], int(bool(spacers)), int(summary_gap is not None), True)
+            if got[2] < best[2] and got[0] < best[0] - 1:
+                best = got
+        self.lay.row_cache = None
+        v, sp, summ, half = best[3]
+        apply(v, sp, summ, half)
+        done = []
+        if v != body:
+            done.append(f"본문 줄 간격 {body}→{v}%(문서 전체)")
+        if sp:
+            done.append("□ 사이 빈 줄 조금 좁힘(문서 전체)")
+        if summ:
+            done.append("요약 상자 아래는 좁은 빈 줄")
+        if half:
+            done.append("좁은 빈 줄(○ 사이 등) 반으로(문서 전체)")
+        pcts = []
+        for pick in best[4]:
+            if pick:
+                shrink_fig(*pick)
+                pcts.append(pick[2])
+        if pcts:
+            done.append("그래프 높이 " + "·".join(f"{x}%" for x in pcts) + " 줄임")
+        if done:
+            self.notes.append("쪽이 애매하게 넘어가지 않도록 맞췄습니다: " + ", ".join(done) + ".")
         self.force_breaks()
 
     def _summary_gap(self, seg):
@@ -323,10 +315,8 @@ class PageFit:
         return is_blank(p)
 
     def spread_pages(self):
-        """다음 쪽으로 이어지는데 아래 끝선이 애매하게 빈 쪽(SPREAD_GAP 넘게)은 그 쪽 모든 문단(빈 줄 포함)의 줄 간격을
-        같은 만큼씩 5%p 단계로(SPREAD_ADD까지, LINE_CAP 넘지 않게) 늘려 빈 곳을 줄인다 — 제목·○·- 사이 차이는 그대로
-        (사용자 수정본 2026-11-01: 한 쪽은 ○ 150→170·제목 160→180, 다른 쪽은 +10 — '하단 끝선이 애매하면 페이지 줄간을
-        전체로 넓혀도 괜찮다'). 참고 앞 마지막 본문 쪽은 그대로 둔다. 어느 문단이라도 쪽이 바뀌면 그 앞 단계에서 멈춘다."""
+        """다음 쪽으로 이어지는데 아래가 10% 넘게 빈 쪽은 그 쪽에 다 들어간 자료 표의 줄 높이를 같은 만큼씩 늘려 빈 곳을 줄인다(참고 쪽 채우기와
+        같은 방법). 줄 간격은 쪽마다 다르게 하지 않는다(v2.18 — 옛 판은 그 쪽 줄 간격을 +20까지 늘렸음). 참고 앞 마지막 본문 쪽은 그대로."""
         paras = self.paras()
         heads = self.heads()
         lim = self.body_h - SAFETY
@@ -335,39 +325,11 @@ class PageFit:
         for k in range(len(used)):
             nxt = next((i for i, (s, _) in enumerate(base) if s == k + 1), None)
             if nxt is None or self._is_ref_head(paras[nxt]):
-                self._restore_lines(k, paras, heads, base, lim, done)  # 마지막 본문 쪽은 넓히지 않고 줄인 것만 되돌림
-                continue
-            if lim - used[k] < self.body_h * SPREAD_GAP:
                 continue
             if k == 0 and cover_end(paras) is not None:
                 continue  # 표지는 fit_cover가 맡음
             if any(self._is_ref_head(p) for i, p in enumerate(paras) if base[i][0] <= k):
                 continue  # 참고 쪽은 fit_refs가 맡음
-            # 줄 간격 140% 이상인 글·빈 줄만 — 날짜 줄(100%)·좁힌 빈 줄처럼 일부러 촘촘히 둔 줄은 건드리지 않는다
-            texts = [p for i, p in enumerate(paras) if base[i] == (k, k) and not para_tables(p)
-                     and self.st.para.get(p.get("paraPrIDRef"), {}).get("line_type") == "PERCENT"
-                     and self.min_line <= self.st.para.get(p.get("paraPrIDRef"), {}).get("line", 0) < self.line_cap]
-            # (상한에 닿은 줄은 늘릴 수 없음 — 계획 line_pct로 정한 줄만 있는 쪽에 '줄 간격 +20'이라고 알리던 것)
-            saved = {p: p.get("paraPrIDRef") for p in texts}
-
-            def line_add(d):
-                for p in texts:
-                    pid = saved[p]
-                    cur = self.st.para.get(pid, {}).get("line", 0)
-                    v = max(cur, min(self.line_cap, cur + d))  # 상한은 높일 때만 — 견본의 250% 제목 줄을 190%로 깎지 않음(평가 2026-11-09)
-                    p.set("paraPrIDRef", self.b.hedit.para_line(pid, v) if d and v != cur else pid)
-
-            best = 0
-            for d in range(5, SPREAD_ADD + 1, 5) if texts else ():
-                line_add(d)
-                where, u = self.lay.paginate(paras, self.body_w, lim, heads, BLOCK_GAP)
-                if where != base or u[k] > lim:
-                    break
-                best = d
-            line_add(best)
-            if best:
-                done.append(f"{k + 1}쪽 줄 간격 +{best}")
-            # 줄 간격으로 다 못 채운 쪽(표가 대부분인 쪽)은 그 쪽에 다 들어간 표의 줄 높이를 늘린다(참고 쪽 채우기와 같은 방법)
             _, u = self.lay.paginate(paras, self.body_w, lim, heads, BLOCK_GAP)
             tbls = [t for i, p in enumerate(paras) if base[i] == (k, k) for t in para_tables(p) if self._is_data_table(t)]
             if lim - u[k] < self.body_h * 0.10 or not tbls:
@@ -385,55 +347,8 @@ class PageFit:
             else:
                 for t in tbls:
                     self._set_rows(t, rows0[t])
-        back = [d for d in done if d.endswith("되돌림")]
-        done = [d for d in done if not d.endswith("되돌림")]
         if done:
-            self.notes.append("아래 끝선이 애매하게 빈 쪽은 그 쪽 줄 간격을 통째로 같은 만큼(표가 많은 쪽은 표 줄 높이) 늘려 빈 곳을 줄였습니다("
-                              + ", ".join(done) + ").")
-        if back:
-            self.notes.append("자리가 남는 마지막 본문 쪽은 쪽 맞춤이 줄인 줄 간격을 앞 쪽과 같은 값으로 되돌렸습니다(" + ", ".join(back) + ").")
-
-    def _restore_lines(self, k, paras, heads, base, lim, done):
-        """마지막 본문 쪽(다음이 참고이거나 문서 끝)에서 쪽 맞춤(fit_pages)이 줄인 줄 간격을 본래 값까지 5%p씩 되돌린다 — 쪽이
-        바뀌지 않는 데까지(사용자 2026-11-18 고친 판: 새 쪽에서 시작해 3분의 1만 쓰는 '□ 조치계획' 쪽이 □ 160·○ 150·※ 140%로
-        줄어 있던 것을 앞 장과 같은 □ 180·○ 170%로). 넓히기(spread_pages)는 이 쪽에 하지 않는다 — 본래 값을 넘기지 않음."""
-        orig = getattr(self, "line_orig", {})
-        if any(self._is_ref_head(p) for i, p in enumerate(paras) if base[i][0] <= k):
-            return  # 참고 쪽은 fit_refs가 맡음
-        if k == 0 and cover_end(paras) is not None:
-            return
-
-        def line(pid):
-            return self.st.para.get(pid, {}).get("line", 0)
-
-        # 되돌릴 값: 본래 값, 앞 쪽에서 같은 모양 문단을 넓혔으면(spread_pages) 그 값까지 — 쪽마다 줄 간격이 달라 보이지 않게
-        # (고친 판은 1쪽과 같게 □ 180·○ 170%). 상한 LINE_CAP
-        peer = {}
-        for i, p in enumerate(paras):
-            if p in orig and base[i][0] != k:
-                peer[orig[p]] = max(peer.get(orig[p], 0), line(p.get("paraPrIDRef")))
-        want = {p: min(self.line_cap, max(line(orig[p]), peer.get(orig[p], 0))) for p in orig}
-        texts = [p for i, p in enumerate(paras) if base[i] == (k, k) and p in orig and line(p.get("paraPrIDRef")) < want[p]]
-        if not texts:
-            return
-        saved = {p: p.get("paraPrIDRef") for p in texts}
-
-        def up(d):
-            for p in texts:
-                cur = line(saved[p])
-                v = min(want[p], cur + d)
-                p.set("paraPrIDRef", orig[p] if v == line(orig[p]) else self.b.hedit.para_line(saved[p], v) if v != cur else saved[p])
-
-        best = 0
-        for d in range(5, max(want[p] - line(saved[p]) for p in texts) + 1, 5):
-            up(d)
-            where, u = self.lay.paginate(paras, self.body_w, lim, heads, BLOCK_GAP)
-            if where != base or u[k] > lim:
-                break
-            best = d
-        up(best)
-        if best:
-            done.append(f"{k + 1}쪽 줄 간격 +{best} 되돌림")
+            self.notes.append("아래가 빈 쪽은 그 쪽 표 줄 높이를 늘려 빈 곳을 줄였습니다(" + ", ".join(done) + ").")
 
     # ------------------------------------------------------------ 참고 쪽 채우기
     def _is_ref_head(self, p):

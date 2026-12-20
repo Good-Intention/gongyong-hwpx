@@ -20,9 +20,6 @@ DEFAULTS = {
     "table_min_pt": 10,             # 표를 한 장에 넣으려고 줄일 때 하한
     "table_title_up_pt": 1,         # ■ 표 제목 = 표 글자보다 이만큼 크게
     "table_title_mark_down_pt": 2,  # ■ 기호만 제목 글자보다 이만큼 작게
-    "table_title_prev_pt": 6,       # ■ 표 제목 위 간격
-    "table_title_prev_text_pt": 11,  # ■ 표 제목 바로 위가 글 줄이면 위 간격
-    "table_title_next_pt": 3,       # 단위 줄이 없을 때 ■ 제목 아래 간격
     "table_title_line_pct": 75,     # ■ 표 제목 줄 간격(%)
     "table_after_mm": 2,            # 표 뒤가 □ 사이 빈 줄이면 표 아래 여백
     "table_note_gap_mm": 2,         # 표와 바로 밑 ※ 사이
@@ -30,15 +27,10 @@ DEFAULTS = {
     "table_unit_smaller_pt": 2,     # 표 위 기준·단위 줄 = 표 글자보다 이만큼 작게
     "money_pad_mm": 1.5,            # 금액·수량 칸 오른쪽 띄움
     "line_min_pct": 140,            # 쪽 맞춤이 줄 간격을 낮출 때 하한(%)
-    "line_max_pct": 190,            # 쪽 맞춤이 줄 간격을 넓힐 때 상한(%)
     "spacing_min_pct": -18,         # 자간 하한(%) — 줄 맞춤에서 줄일 때
-    "spacing_max_pct": 5,           # 자간 상한(%) — 줄 맞춤에서 늘릴 때
-    "line_fill_pct": 3,             # 한 줄·끝 줄을 끝선까지 채울 때 자간을 늘리는 한도(%p), 0이면 끔
     "note_smaller_pt": 2,           # 본문 * 풀이·※ 참고 = 바로 위 문단보다 이만큼 작게
-    "note_gap_pt": 3,               # 그 문단 아래 간격 하한
     "paren_smaller_pt": 2,          # 부연설명 괄호 = 이만큼 작게(계획 paren_small로 문서마다 바꿈)
     "square_smaller_pt": 2,         # □ 기호만 뒤 글자보다 이만큼 작게
-    "date_gap_pt": 1,               # 날짜·부서 줄 아래(요약 상자 위) 간격
 }
 
 
@@ -55,13 +47,15 @@ TEXT_DEFAULTS = {
 NO_IMAGE = "없음"
 
 # 값의 범위 — 벗어나면 알리고 기본값(자간 하한 12처럼 틀린 값이 말없이 자간 줄이기를 끄던 것, 평가 2026-11-09)
-RANGES = {"spacing_min_pct": (-50, 0), "spacing_max_pct": (0, 20), "line_fill_pct": (0, 20), "line_min_pct": (50, 400), "line_max_pct": (50, 400),
+RANGES = {"spacing_min_pct": (-50, 0), "line_min_pct": (50, 400),
           "table_title_line_pct": (50, 400), "body_pt": (6, 40), "table_min_pt": (6, 40)}
 
 
 # 정수만 받는 항목 — 도구가 이 값부터 한 칸(1%·1pt)씩 올리내리며 맞는 값을 찾는다
-WHOLE = {"spacing_min_pct", "spacing_max_pct", "line_fill_pct", "line_min_pct", "line_max_pct", "table_title_line_pct",
-         "table_min_pt"}
+WHOLE = {"spacing_min_pct", "line_min_pct", "table_title_line_pct", "table_min_pt"}
+# v2.18에 없앤 항목(문단 위·아래 간격, 자간 늘리기, 줄 간격 넓히기) — 옛 기준값 파일에 있어도 멈추지 않고 건너뜀
+RETIRED = {"table_title_prev_pt", "table_title_prev_text_pt", "table_title_next_pt", "line_max_pct", "spacing_max_pct", "line_fill_pct",
+           "note_gap_pt", "date_gap_pt"}
 
 
 def _warn(msg):
@@ -84,7 +78,7 @@ def _load():
         _warn(f"기준값 파일({PATH})은 {{ \"항목\": 값 }} 꼴이어야 합니다 — 기본값으로 진행합니다.")
         return d
     for k, v in raw.items():
-        if k.startswith("_"):
+        if k.startswith("_") or k in RETIRED:
             continue
         if k not in DEFAULTS and k not in TEXT_DEFAULTS:
             raise SystemExit(f"기준값 파일에 모르는 항목 ‘{k}’ — 쓸 수 있는 것: {', '.join(list(DEFAULTS) + list(TEXT_DEFAULTS))}")

@@ -8,6 +8,7 @@
   그래서 결과 문서의 모양이 견본과 같아진다.
 """
 import copy
+import functools
 import json
 import os
 import random
@@ -693,16 +694,14 @@ class HeaderEdit:
             self.cache[key] = new.get("id")
         return self.cache[key]
 
-    def para_squeeze(self, pid):
-        """줄이 넘치면 한글이 자간을 줄여 한 줄에 넣는 문단 모양(한글의 '한 줄로 입력', lineWrap=SQUEEZE)."""
-        src = self._para(pid)
-        brk = src.find(T("hh:breakSetting")) if src is not None else None
-        if brk is None or brk.get("lineWrap") == "SQUEEZE":
+    def para_unsqueeze(self, pid):
+        """'한 줄로 입력'(lineWrap=SQUEEZE — 글이 길어지면 줄이 안 넘어가고 글자가 찌그러짐, v2.17까지 표 칸에 씀)을 끈 문단 모양."""
+        if not self.styles.para.get(pid, {}).get("squeeze"):
             return pid
-        key = ("squeeze", pid)
+        key = ("unsqueeze", pid)
         if key not in self.cache:
             new = self._clone("hh:paraProperties", "hh:paraPr", pid)
-            new.find(T("hh:breakSetting")).set("lineWrap", "SQUEEZE")
+            new.find(T("hh:breakSetting")).set("lineWrap", "BREAK")
             self.styles.para[new.get("id")] = self.styles._para(new)
             self.cache[key] = new.get("id")
         return self.cache[key]
@@ -1289,6 +1288,37 @@ def head_length(text):
     # 괄호 이름표 뒤 빈칸까지 머리에 넣는다 — 줄 맞춤이 그 빈칸 자간을 줄이면 첫 줄 내용 시작이 둘째 줄 내어쓰기보다
     # 0.1~0.3mm 앞으로 와 위아래가 어긋남(2026-11-04 되풀이 시험에서 찾음). 쌍점 꼴(label_colon)은 원래 빈칸까지 넣음.
     return max(_base_head(text), label_content(text), label_colon(text))
+
+
+_DASH_NAME_HEAD = re.compile(r"[가-힣](?:[ ⎵⍽]*[가-힣]){1,3}[ ⎵⍽]*:(?=[ ⎵⍽])")
+
+
+@functools.lru_cache(maxsize=8192)
+def fixed_head(text):
+    """이름표가 든 첫머리의 글자 수 — '○ (현    황)'의 ')'까지, '- 교  체 :'의 쌍점까지(네 글자 안). 이름표가 없으면 0.
+    줄 맞춤은 이만큼의 자간을 바꾸지 않고 뒤 내용만 좁힌다 — 문단마다 자간이 달라도 (현    황)·(사 업 비)·(사업계획)의 괄호가 위아래로 맞게
+    (사용자 2026-12-20 '사업계획 좌우의 괄호와 맞춰서 위아래로')."""
+    pre, mark, body = split_marker(text)
+    if not mark:
+        return 0
+    m = re.match(r"\(([^()\n]{1,12})\)", body)
+    if m:
+        if OMIT_MARK_RE.match(body) or fake_label(m.group(1), body[m.end():]):
+            return 0
+    elif marker_level(text) == 3:
+        m = _DASH_NAME_HEAD.match(body)
+    return len(pre) + m.end() if m and body[m.end():].strip(" ⎵⍽") else 0
+
+
+def fixed_cut(runs):
+    """조각들에서 자간을 그대로 둘 첫머리 글자 수(fixed_head) — 그 자리가 나눌 수 없는 조각(형광펜 등) 가운데면 그 조각 앞까지만."""
+    k, pos = fixed_head("".join(run_text(r) for r in runs)), 0
+    for r in runs:
+        n = len(run_text(r))
+        if pos < k < pos + n and not plain_run(r):
+            return pos
+        pos += n
+    return k
 
 
 def space_colons(text):

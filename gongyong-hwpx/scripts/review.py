@@ -196,25 +196,16 @@ class Inspector:
         b = self.b
         before_warn = len(b.warnings)
         try:
-            b.tighten_quotes()
             b.colon_hang(colons=True, labels=False)  # 괄호 이름표 둘째 줄은 늘 '(' 자리(사용자 2026-11-26)
-            for p in b.sec.iter(T("hp:p")):  # 만들기와 같게 — 머리와 내용을 다른 조각으로(내용 조각만 자간)
-                h = head_length(para_text(p))
-                if h and not para_tables(p):
-                    b._split_run_at(p, h)
             f = Fitter(b)
             f.lay.move_whole = False  # 쪽 나눔을 박지 않음 — 한글이 하는 대로 셈
-            narr = bool(read_doc_meta(self.pkg).get("narr"))  # 서술식 문서는 강제 줄 바꿈을 기본으로 안 넣음(만들기와 같게)
-            f.push = f.openers = f.connectors = not narr
             f.keep_table_pt = int(read_doc_meta(self.pkg).get("table_pt", 0)) or None
-            f.rescan_hints = True  # 이미 내린 끝 줄도 '한 줄 줄이기 후보'로 봄(만들기와 같은 지적)
             if tables:
                 f.fit_tables()
                 f.fit_tables(again=True)
             f.fit_lines()
             if tables:
                 f.relieve_pads(refit=False)
-            f.pull_corners()
             hard = [w for w in b.warnings[before_warn:] + f.notes if note_is_fix(w)]
         except Exception as e:  # noqa: BLE001 — 다른 사람 문서라 어떤 짜임이든 올 수 있음
             self.info.append(f"맞춤 어림 중 멈춤({type(e).__name__}: {e}) — 글·짜임 검사 일부를 건너뜀.")

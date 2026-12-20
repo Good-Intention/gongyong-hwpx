@@ -32,7 +32,7 @@ from hwpx_lib import (HWPUNIT_PER_MM, NUM_CHARS, UNIT_RE, T, HeaderEdit, Package
                       cell_paras,
                       drop_linesegs, indexed_runs, is_blank, is_struct, label_colon, label_content, marker_level, new_id,
                       page_info, para_pics, para_runs, para_tables, para_text, run_objects, run_text, set_run_text, space_colons,
-                      Note, clear_print_method, fake_label, fix_note, head_length, note_is_fix, pct_range, OMIT_MARK_RE, OMIT_DOTS, is_narrative, label_long, quote_indent,
+                      Note, clear_print_method, fake_label, fix_note, fixed_head, head_length, note_is_fix, pct_range, OMIT_MARK_RE, OMIT_DOTS, is_narrative, label_long, quote_indent,
                       split_marker,
                       table_grid, TABLE_TITLE_MARK, is_table_title)
 from check import check, print_report  # noqa: E402
@@ -42,11 +42,11 @@ from layout import FW_EM, Layout, Metrics  # noqa: E402
 # **굵게**, ^^위 첨자^^ 표시(견본 문단의 굵은 조각·위 첨자 조각 모양을 빌려 씀).
 # 위 첨자는 낱말 풀이 *와, 줄임말 바로 뒤에 붙이는 원래 이름(유가보조금^^유류세연동보조금^^)에 쓴다.
 MARKUP_RE = re.compile(r"(\*\*.+?\*\*|\^\^.+?\^\^)", re.S)
-FW = "⎵"  # 고정폭 빈칸(1/4 글자, 양쪽 정렬 때 늘어나지 않음)
+FW = "⎵"  # 고정폭 빈칸(1/4 글자) — 넣지 않는다(v2.18 사람이 고치기 쉬운 문서: 빈칸은 모두 스페이스로). 견본·옛 문서에 든 것을 알아볼 때만
 # 항목 첫머리의 괄호 이름표: (현황), **(문제점)** …
-LABEL_RE = re.compile(r"^(?P<b1>\*\*)?\((?P<core>[^()\n]{1,12})\)(?P<b2>\*\*)?(?P<gap>[ ⎵]*)")
+LABEL_RE = re.compile(r"^(?P<b1>\*\*)?\((?P<core>[^()\n]{1,12})\)(?P<b2>\*\*)?(?P<gap>[ ⎵⍽]*)")
 # 작대기(-) 줄의 두 글자 항목명 + 쌍점('교체 : …') — 세 글자 폭으로 늘린다
-DASH_HEAD_RE = re.compile(r"^(?P<b1>\*\*)?(?P<core>[가-힣]{2})(?P<b2>\*\*)?(?=[ ⎵]*:(?!\d))")
+DASH_HEAD_RE = re.compile(r"^(?P<b1>\*\*)?(?P<core>[가-힣]{2})(?P<b2>\*\*)?(?=[ ⎵⍽]*:(?!\d))")
 QUOTES = "’”‘“"  # 휴먼명조 등에서 한 글자 폭이라 벌어져 보이는 따옴표
 OPEN_QUOTES = "‘“"
 # 연도 표시 ’ 바로 앞 글자별로 줄일 자간(%) — 휴먼명조 ’는 한 글자 폭에 점이 왼쪽에서 0.2글자 떨어져 '(’26년'이 '( ’26년'처럼
@@ -102,14 +102,13 @@ BASIS_RE = re.compile(r"근\s*거|법\s*령|법\s*적|관계\s*법|관련\s*법"
 # 출력 두 등급: 계획을 고쳐야 하는 알림(고쳐야 함 — fix_note·warn(level='fix'))과 도구가 한 일의 기록(알림) — 중요한 것이 묻히지 않게(검수 2026-11-01)
 SUMMARY_END_RE = re.compile(r"(고자\s*함|보고임)\s*\.?$")  # 요약 상자 끝맺음 ~하고자 함·~줄이고자 함·~에 대한 보고임(사용자 원칙 2026-11-01)
 # 날짜·부서 줄: ’26. 10. 30.(금) / 2026. 10. 30. / ’26. ○. ○.(○)로 시작하는 문단
-DATE_NEXT = int(round(PROFILE["date_gap_pt"] * 100))  # 날짜·부서 줄 아래(요약 상자 위) 간격 1pt(사용자 2026-11-05 '부서 이름 행의 아래에 공간을 조금 1pt 정도')
 DATE_LINE_RE = re.compile(r"^[ \t⎵]*(?:[’']\s*[\d○]{2}|(?:19|20)\d{2})\.\s*[\d○]{1,2}\.\s*[\d○]{1,2}\.")
 MID_DOTS = "·ㆍ"
 # 근거법령 없이 시작하는 문서 종류(doc-types.md 표: 회의자료·사업설명서·언론보도 대응 보고·보도자료·의회 답변서·주간업무 보고)
 # — 계획의 "doc_type"이 이 꼴이면 근거법령 검사(맨 앞으로 옮기기·'근거법령이 없습니다')를 건너뛴다(사용자 2026-11-07 '충돌이 있는
 # 근거법령부분은 특정 보고에서는 빼도록 조정합시다'). 검사만(review)은 만든 문서에 남긴 표시나 제목 상자 글로도 알아본다.
 BASIS_EXEMPT_RE = re.compile(r"회의\s*자료|보도\s*자료|보도\s*(관련\s*)?대응|언론|답변서?|주간\s*(업무)?\s*보고|사업\s*설명서")
-SKILL_VERSION = "2.17"  # 만든 문서에 남기는 판(meta made=…) — 판을 올릴 때 README '지금 판'과 함께 바꿈
+SKILL_VERSION = "2.18"  # 만든 문서에 남기는 판(meta made=…) — 판을 올릴 때 README '지금 판'과 함께 바꿈
 # 계획 "omit": 사용자가 일부러 뺀 요소 — 그 요소의 '고쳐야 함'을 알림으로 낮춘다(평가 2026-11-08 '사용자가 일부러 뺀 것을
 # 선언할 길이 없다 — 날짜 줄·요약 상자를 빼라고 해도 끝 번호 3'). 키 → 보이는 이름. 알림이 키를 kind로 든다(fix_note)
 OMIT_KEYS = {"date": "날짜·부서 줄", "summary": "요약 상자", "basis": "근거법령", "table_title": "■ 표 제목"}
@@ -275,10 +274,10 @@ def write_doc_meta(pkg, info):
         desc.text = "\n".join(keep) or None
     el = etree.SubElement(meta, tag, name=DOC_META, content="text")
     el.text = text
+NARROW_PT = 8        # 좁은 빈 줄 글자 크기(pt, 줄 간격 100% — 기본 양식 2번과 같음)
 NOTE_STAR_PT = PROFILE["note_smaller_pt"]        # * 풀이는 설명하는 글보다 이만큼(pt) 작게(사용자 원칙 2026-11-02)
 SQUARE_DOWN = PROFILE["square_smaller_pt"]         # □ 큰 항목 기호만 뒤 글자보다 이만큼(pt) 작게(사용자 2026-11-04 '□도 줄이기')
 NOTE_REF_PT = PROFILE["note_smaller_pt"]         # 본문 ※ 참고도 2pt 작게(사용자 원칙 2026-11-02 v1.1 — 표 밑 ※는 표 글자보다 1pt, fit)
-NOTE_STAR_GAP = int(round(PROFILE["note_gap_pt"] * 100))     # 본문 *·※ 설명 문단 아래 간격 하한(HWPUNIT, 3pt)
 FLOW_PT = 11  # 투명 선 도표(flow) 상자 글 크기(pt)
 FLOW_ARROW_PT = 16  # 도표 화살표: 굵게, 이 크기(사용자 의견 2026-11-01)
 FLOW_TITLE_PT = 12  # 도표 위 제목(예: ○○○ 신청절차): 굵게
@@ -300,8 +299,6 @@ FLOW_MIN_STEPS = 4  # 도표(워크플로우 표)는 진행 단계가 이만큼 
 # '~로'로 끝나도 조사가 아닌 낱말(도로·경로·그대로·서로 …) — '~으로' 끝맺음 검사에서 뺀다
 LO_WORDS = ("도로", "경로", "진로", "통로", "회로", "항로", "선로", "철로", "수로", "미로", "기로", "공로", "과로", "활주로",
             "대로", "따로", "별로", "새로", "서로", "날로", "절로", "홀로", "스스로", "실로", "주로", "비로")
-# '약 900대'처럼 숫자를 꾸미는 말과 숫자 사이는 묶음 빈칸(⍽)으로: 줄이 바뀌어도 둘이 떨어지지 않는다
-NUMWORD_RE = re.compile(r"(?<![가-힣])(약|총|최대|최소|각|매|연|월|일|제) (?=[0-9’])")
 # 부연설명이 아닌 괄호: 이름의 일부 (안)·(가칭), 날짜 뒤 요일 (금)
 SKIP_PAREN_RE = re.compile(r"\((안|가칭|[월화수목금토일])\)")
 
@@ -340,17 +337,24 @@ def number_mark(family, n, sample):
     return re.sub(r"\d{1,2}|[가-하]", val, sample, count=1)
 
 
+def plain_spaces(text):
+    """계획·견본 글 속 고정폭 빈칸(⎵ 1/4글자)·묶음 빈칸(⍽)·U+00A0을 보통 빈칸(스페이스, 1/2글자)으로 — 사람이 고칠 때 보이는 대로
+    지우고 칠 수 있게(사용자 2026-12-17 '빈칸은 띄워쓰기로 만들어야 하는데'). 고정폭 빈칸은 둘이 보통 빈칸 한 칸 폭."""
+    text = re.sub("⎵+", lambda m: " " * max(1, round(len(m.group(0)) / 2)), text)
+    return text.replace("⍽", " ").replace("\u00a0", " ").replace("\u202f", " ")
+
+
 def spread(core, n):
-    """이름표 글자 사이에 고정폭 빈칸 n개를 고르게 더한다(이미 있는 빈칸은 그 자리에 둔다).
-    현황 + 4 → 현⎵⎵⎵⎵황, 문제점 + 4 → 문⎵⎵제⎵⎵점.
-    이어진 영문·숫자(AI·CCTV·3D)는 한 덩어리로 두고 벌리지 않는다(A I 한 계 → AI⎵⎵한⎵⎵계)."""
+    """이름표 글자 사이에 보통 빈칸(스페이스) n개를 고르게 더한다(이미 있는 빈칸은 그 자리에 둔다) — 사람이 '(현    황)'으로 치는 그대로.
+    현황 + 4 → 현    황, 문제점 + 2 → 문 제 점.
+    이어진 영문·숫자(AI·CCTV·3D)는 한 덩어리로 두고 벌리지 않는다(A I 한 계 → AI 한 계)."""
     if n <= 0:
         return core
     letters, gaps_now = [], []
     for ch in core:
-        if ch == FW and letters:
+        if ch == " " and letters:
             gaps_now[-1] += 1
-        elif ch != FW:
+        elif ch != " ":
             if (letters and gaps_now[-1] == 0 and ch.isascii() and ch.isalnum()
                     and letters[-1][-1].isascii() and letters[-1][-1].isalnum()):
                 letters[-1] += ch
@@ -358,12 +362,12 @@ def spread(core, n):
             letters.append(ch)
             gaps_now.append(0)
     if len(letters) == 1:
-        return FW * (n // 2) + letters[0] + FW * (n - n // 2)
+        return " " * (n // 2) + letters[0] + " " * (n - n // 2)
     gaps = len(letters) - 1
     out = ""
     for k in range(gaps):
         share = n // gaps + (1 if k < n % gaps else 0)
-        out += letters[k] + FW * (gaps_now[k] + share)
+        out += letters[k] + " " * (gaps_now[k] + share)
     return out + letters[-1]
 
 
