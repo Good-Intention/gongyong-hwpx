@@ -756,6 +756,7 @@ class FillPart:
         for tr, _ in rows_out:
             tbl.append(tr)
         tbl.set("rowCnt", str(len(rows_out)))
+        self.plan_heads[tbl] = h
         total = 0
         for tr, _ in rows_out:
             hs = [int(tc.find(T("hp:cellSz")).get("height", "0")) for tc in tr if tc.tag == T("hp:tc")

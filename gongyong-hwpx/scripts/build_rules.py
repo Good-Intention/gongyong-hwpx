@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """사용자 원칙(Builder의 일부): 묶음 유지·줄 바꿈, 괄호 이름표 폭, 쌍점·이름표 내어쓰기, □·■ 제목, 항목 수·근거법령·표 제목 검사, 설명글·괄호 작게, 따옴표 붙이기, 번호·빈 줄·단위 줄, 근거법령 1번."""
 from build_base import *  # noqa: F401,F403 — 상수·공통 함수·BuildError
+from spaces import head_width  # noqa: E402 — 둘째 줄 자리(기호 뒤 「 앞 빈칸은 줄이기 전 폭으로)
 from hwpx_lib import _base_head  # noqa: E402,F401 — 밑줄 이름은 *로 안 넘어옴
 from fit_base import CASE_LINE, DATE_HEAD_RE, LAW_LINE, NARROW_MAX  # noqa: E402 — 참고 근거법령·판례 줄 간격(쪽 맞춤과 같은 값)
 
@@ -423,7 +424,9 @@ class RulesPart:
         body_w = pg["body_width"] * HWPUNIT_PER_MM
 
         def content_at(text):
-            k = label_colon(text) if colons else 0
+            # 머리 기호(-·○·※·□ 등)로 시작하는 문단은 쌍점이 나와도 둘째 줄을 기호 다음 첫 글자에(사용자 2026-12-23 조판 기준 3 —
+            # '기호 뒤 말이 짧고 쌍점이 나와도 쌍점 뒤 글자에 맞추지 않는다'). 쌍점 뒤 맞춤은 기호 없는 '항목 : …' 줄만
+            k = label_colon(text) if colons and not split_marker(text)[1] else 0
             # 서술형(문장) 글이면 이름표 ')' 뒤가 아니라 '(' 자리(머리 기호 뒤)에 — 개조식만 이름표 뒤(사용자 2026-11-15)
             return k or (label_content(text) if labels and not is_narrative(text) else 0)
 
@@ -433,11 +436,16 @@ class RulesPart:
                 continue
             text = para_text(p)
             if marker_level(text) == 1:
+                if split_marker(text)[1] == "□":  # □ 제목도 둘째 줄은 □ 다음 첫 글자에(사용자 2026-12-23 조판 기준 3 — 한 줄이어도 넣어 둠: 사람이 글을 늘려도 맞게)
+                    self._marker_hang(p, text, lay)
                 continue
             k = content_at(text)
             if not k:
-                if label_content(text) and not label_colon(text) and (is_narrative(text) or not labels):
+                marked = bool(split_marker(text)[1])
+                if label_content(text) and (marked or not label_colon(text)) and (is_narrative(text) or not labels):
                     self._marker_hang(p, text, lay)  # 서술형: 이름표 '(' 자리(기호 뒤)에 정확히(견본 내어쓰기가 작아도 — Codex 검토)
+                elif marked and label_colon(text):
+                    self._marker_hang(p, text, lay)  # '- 교  체 : …'도 기호 다음 첫 글자에(2026-12-23)
                 elif not (label_content(text) or label_colon(text)):
                     self._reset_hang(p, text, lay)
                 continue
@@ -450,8 +458,8 @@ class RulesPart:
             k2 = next((i + 1 for i in range(len(text) - 1, k, -1) if text[i] in ARROWS), 0)
             while k2 and k2 < len(text) and text[k2] in " ⎵⍽":
                 k2 += 1
-            if k2 and k2 < len(chs) and abs(cur - sum(c[1] for c in chs[:k2])) <= 0.02 * chs[k2][1]:
-                # 화살표 뒤 첫 글자 밑에 맞춘 줄(fit.arrow_breaks)은 그 내어쓰기를 그대로 둔다(되풀이해도 같게 2026-11-04)
+            if getattr(self, "arrow_hang", False) and k2 and k2 < len(chs) and abs(cur - sum(c[1] for c in chs[:k2])) <= 0.02 * chs[k2][1]:
+                # 화살표 뒤 첫 글자 밑에 맞춘 줄(fit.arrow_breaks)은 그 내어쓰기를 그대로 둔다(되풀이해도 같게 2026-11-04 — 계획 arrow_hang일 때만)
                 continue
             old = p.get("paraPrIDRef")
             p.set("paraPrIDRef", self.hedit.para_hang(old, hang))
@@ -476,7 +484,7 @@ class RulesPart:
         if not mark or "\t" in pre or len(pre) >= len(text):
             return
         chs = lay.chars(p)
-        want = sum(c[1] for c in chs[:len(pre)])
+        want = head_width(chs, text, len(pre))
         cur = -self.styles.para.get(p.get("paraPrIDRef"), {}).get("intent", 0)
         if abs(cur - want) > 0.02 * chs[len(pre)][1]:
             p.set("paraPrIDRef", self.hedit.para_hang(p.get("paraPrIDRef"), want))
@@ -488,15 +496,15 @@ class RulesPart:
         if not mark or "\t" in pre or len(pre) >= len(text):
             return
         chs = lay.chars(p)
-        want = sum(c[1] for c in chs[:len(pre)])
+        want = head_width(chs, text, len(pre))
         em = chs[len(pre)][1]
         cur = -self.styles.para.get(p.get("paraPrIDRef"), {}).get("intent", 0)
-        if cur - want <= em:
+        if abs(cur - want) <= 0.02 * em:  # 견본 값이 기호 뒤 첫 글자와 다르면 크든 작든 다시 잼(사용자 2026-12-23 '언제나 기호 다음 첫 글자')
             return
         k2 = next((i + 1 for i in range(len(text) - 1, len(pre), -1) if text[i] in ARROWS), 0)
         while k2 and k2 < len(text) and text[k2] in " ⎵⍽":
             k2 += 1
-        if k2 and k2 < len(chs) and abs(cur - sum(c[1] for c in chs[:k2])) <= 0.02 * chs[k2][1]:
+        if getattr(self, "arrow_hang", False) and k2 and k2 < len(chs) and abs(cur - sum(c[1] for c in chs[:k2])) <= 0.02 * chs[k2][1]:
             return
         p.set("paraPrIDRef", self.hedit.para_hang(p.get("paraPrIDRef"), want))
 
@@ -811,13 +819,15 @@ class RulesPart:
         제목은 없게'): 참고 머리표에서 다음 참고 머리표(없으면 끝)까지 본문 자료 표가 하나뿐이고, 그 밖의 문단이 기준·단위 줄,
         ■ 제목 줄, 표 아래 ※·* 줄, 빈 줄뿐이면 참고 머리표의 제목이 곧 그 표의 제목이다. 다른 표·그림 상자·□·○ 글이 있으면
         참고 머리표는 쪽 제목일 뿐이라 표마다 ■ 제목을 단다(그대로)."""
-        found = set()
+        found, tails = set(), Fitter._split_tails(ps)
         heads = [k for k, p in enumerate(ps) if self._is_ref_head(p)]
         for n, h in enumerate(heads):
             end = heads[n + 1] if n + 1 < len(heads) else len(ps)
             tables, other = [], False
             for p in ps[h + 1:end]:
                 tbls = para_tables(p)
+                if Fitter._is_ref_line(p) or p in tails:  # 이어지는 참고 쪽 맨 위 줄·쪽 경계에서 나눈 뒤쪽 표
+                    continue
                 if tbls:
                     tbl = tbls[0]
                     if tbl in self.flow_tables or self._has_image(tbl) or not Fitter._is_data_table(tbl):
@@ -849,7 +859,7 @@ class RulesPart:
             return bool(tbls) and tbls[0] not in self.flow_tables and not self._has_image(tbls[0]) \
                 and Fitter._is_data_table(tbls[0])
 
-        found = set()
+        found, tails = set(), Fitter._split_tails(ps)
         for h, p in enumerate(ps):
             if not heading(p):
                 continue
@@ -862,8 +872,8 @@ class RulesPart:
             if k >= len(ps) or not data(ps[k]):
                 continue
             end = next((j for j in range(k + 1, len(ps)) if heading(ps[j]) or self._is_ref_head(ps[j])), len(ps))
-            sole = all(not para_tables(q) and (not para_text(q).strip() or UNIT_RE.match(para_text(q))
-                                               or para_text(q).lstrip().startswith((TABLE_TITLE_MARK, "※", "*")))
+            sole = all(Fitter._is_ref_line(q) or q in tails or (not para_tables(q) and (not para_text(q).strip() or UNIT_RE.match(para_text(q))
+                                                  or para_text(q).lstrip().startswith((TABLE_TITLE_MARK, "※", "*"))))
                        for q in ps[k + 1:end])
             body = split_marker(para_text(p))[2]
             if sole or any(norm(t) == norm(body) for t in titles):
@@ -937,7 +947,7 @@ class RulesPart:
         """제목 없는 본문 자료 표 문단 목록(table_titles 검사와 같은 기준·차례) — 이미 만든 문서에 ■ 제목을 달 때 쓴다.
         참고 쪽 표도 본다(참고 머리표는 쪽 제목일 뿐 — 참고 자체가 표 하나인 곳은 빼고). 흐름 표는 뺀다."""
         ps = [x for x in self.sec if x.tag == T("hp:p")]
-        sole = self._head_titled(ps)
+        sole = self._head_titled(ps) | set(Fitter._split_tails(ps))
         found = []
         for k, p in enumerate(ps):
             tables = para_tables(p)
@@ -1365,7 +1375,7 @@ class RulesPart:
         표 위 왼쪽에 ■ 줄이 붙는다. 참고 쪽 표도 본다(참고 머리표는 쪽 제목일 뿐, 사용자 2026-11-05) — 참고 자체가 표 하나인
         곳은 참고 머리표 제목이 곧 표 제목이라 묻지 않는다(사용자 2026-11-05)."""
         missing = []
-        sole = self._head_titled(out)
+        sole = self._head_titled(out) | set(Fitter._split_tails(out))
         for k, p in enumerate(out):
             tables = para_tables(p)
             if not tables:
@@ -1667,7 +1677,9 @@ class RulesPart:
         return max(blanks, key=lambda i: sizes[i])
 
     def space_blocks(self, blocks):
-        """□ 블록·Ⅰ. 장 앞에 한 줄 빈 줄을 둔다(사용자 원칙 9). 계획에 이미 빈 줄이 있거나 바로 앞이 장 제목이면 두지 않는다."""
+        """□ 블록·Ⅰ. 장 앞에 한 줄 빈 줄을 둔다(사용자 원칙 9). 계획에 이미 빈 줄이 있으면 두지 않고, 장 제목 바로 뒤 □도 두지 않는다.
+        장 제목(Ⅰ.·Ⅱ. …)은 바로 앞이 장 제목이어도 둔다 — 목차 쪽의 장 줄도 위에 한 줄(사용자 2026-12-23 조판 기준 2 '본문과 목차 모두').
+        쪽 맨 위에서 시작하는 장(계획 page_break, 쪽 맞춤이 쪽 나눔을 준 장 — fit_pages.force_breaks가 앞 빈 줄을 뺌)은 빼고."""
         sp = self._block_spacer()
         if sp is None:
             return blocks
@@ -1681,7 +1693,9 @@ class RulesPart:
                     prev_blank = is_blank(prev) and "text" not in out[-1]
                     mark = split_marker(para_text(prev))[1]
                     prev_chapter = bool(mark) and mark[0] in ROMAN and "text" in out[-1]  # 기호 없는 글(요약 상자 등)은 장 제목 아님
-                    if not prev_blank and not prev_chapter:
+                    own = split_marker(para_text(proto))[1]
+                    chapter = bool(own) and own[0] in ROMAN
+                    if not prev_blank and (chapter or not prev_chapter):
                         out.append({"like": sp})
             out.append(b)
         return out

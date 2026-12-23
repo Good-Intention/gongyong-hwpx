@@ -12,7 +12,37 @@ import json
 import os
 
 from style_profile import P as PROFILE  # noqa: E402 — 기준값(assets/profile.json)
-from hwpx_lib import UNIT_RE, T, cell_paras, fixed_cut, is_num_char, para_pics, para_runs, para_tables, para_text, run_text, table_grid
+from hwpx_lib import UNIT_RE, T, cell_paras, fixed_cut, is_num_char, para_pics, para_runs, para_tables, para_text, run_text, split_marker, table_grid
+
+CORNERS = "「『"
+
+
+def corner_gap(text):
+    """머리 기호 바로 뒤가 한 칸 띄고 「(『)이면 그 빈칸의 글자 번호, 아니면 -1(사용자 2026-12-23 조판 기준 3 — '기호 뒤 한 칸 기준으로
+    아랫줄을 맞춘 다음 「 앞의 한 칸을 줄인다'. 「는 표시가 칸 오른쪽 반에 있어 앞이 한 칸 더 빈 것처럼 보임)."""
+    pre, mark, _ = split_marker(text)
+    if not mark or len(pre) >= len(text) or text[len(pre)] not in CORNERS:
+        return -1
+    if not pre.endswith(" ") or pre[:-1].endswith((" ", "⎵", "⍽", "\t")):
+        return -1
+    return len(pre) - 1
+
+
+def _gap_w(chs, i):
+    """줄여 둔 「 앞 빈칸을 줄이기 전 폭으로(앞 기호 글자와 같은 비율 — 문단 자간)."""
+    c = chs[i]
+    ref = chs[i - 1] if i else None
+    return c[4] * (ref[1] / ref[4] if ref is not None and len(ref) > 4 and ref[4] else 1.0)
+
+
+def head_width(chs, text, k):
+    """글자 k까지의 폭(둘째 줄 자리) — 기호 뒤 「 앞 빈칸을 줄여 두었으면 그 빈칸은 줄이기 전 폭으로 센다(둘째 줄은 '기호 뒤 한 칸' 기준)."""
+    g = corner_gap(text)
+    w = 0.0
+    for i, c in enumerate(chs[:k]):
+        w += _gap_w(chs, i) if i == g and len(c) > 4 and c[4] and c[1] < c[4] * 0.8 else c[1]
+    return w
+
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FONT_FILE = os.path.join(HERE, "..", "assets", "font_widths.json")
@@ -284,14 +314,16 @@ class Layout:
         """내어쓰기 폭 hang(HWPUNIT)이 첫 줄의 어느 낱말 첫 글자 자리와 맞는가 — 그 글자 번호(가장 가까운 것), 글자 폭의 tol배 안에 없으면 0."""
         x, best = 0.0, (None, 0)
         prev = ""
-        for k, c in enumerate(self.chars(p)):
+        chs = self.chars(p)
+        g = corner_gap(para_text(p))
+        for k, c in enumerate(chs):
             if c[0] in ("\t", "\n") or x > hang + c[2]:
                 break
             if k and c[0] not in " ⎵⍽　" and prev in " ⎵⍽　":
                 d = abs(x - hang)
                 if d <= tol * c[2] and (best[0] is None or d < best[0]):
                     best = (d, k)
-            x += c[1]
+            x += _gap_w(chs, k) if k == g and len(c) > 4 and c[4] and c[1] < c[4] * 0.8 else c[1]  # 「 앞 줄인 빈칸은 줄이기 전 폭으로
             prev = c[0]
         return best[1]
 
@@ -303,7 +335,8 @@ class Layout:
         k = self.hang_pos(p, -intent)
         if not k:
             return intent
-        wide = lambda chs: sum(c[1] for c in chs[:k])  # noqa: E731 — 머리 폭이 준 만큼만 옮김(원래 조금 어긋나 있던 만큼은 그대로)
+        text = para_text(p)
+        wide = lambda chs: head_width(chs, text, k)  # noqa: E731 — 머리 폭이 준 만큼만 옮김(원래 조금 어긋나 있던 만큼은 그대로)
         return min(0, intent + int(round(wide(self.chars(p)) - wide(self.chars(p, delta, floor)))))
 
     def widths(self, p, box_w, delta=0, floor=FIT_FLOOR):

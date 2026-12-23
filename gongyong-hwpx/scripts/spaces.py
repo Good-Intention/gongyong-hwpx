@@ -12,10 +12,80 @@ import copy
 import re
 
 from hwpx_lib import T, edit_run_text, fixed_cut, para_runs, para_text, plain_run, run_tabs, run_text, set_run_text
-from layout import spacing_after
+from layout import corner_gap, head_width, spacing_after  # noqa: F401 — head_width는 build_rules가 여기서 가져감
 
 FW = "⎵"
 _GAP = " ⎵⍽　\u00a0\u202f"
+CORNER_SP = -50  # 기호 바로 뒤 「 앞 빈칸의 자간(한글이 주는 하한 -50% — 빈칸 폭의 절반만큼 당김)
+
+
+def cut_runs(p, cuts):
+    """글자 번호 cuts 자리에 조각 경계를 만든다(글만 든 보통 조각만 — 조종 글자가 든 조각은 그대로). 표가 든 조각은 글자 번호에 넣지 않음
+    (layout.chars와 같은 셈)."""
+    cuts = sorted(set(c for c in cuts if c > 0))
+    pos = 0
+    for r in [r for r in para_runs(p) if r.find(T("hp:tbl")) is None]:
+        t = run_text(r)
+        at, pos = pos, pos + len(t)
+        inner = [c - at for c in cuts if at < c < pos]
+        if not inner or r.find(T("hp:t")) is None or not plain_run(r):
+            continue
+        tabs, cur = run_tabs(r), r
+        pieces = [t[a:b] for a, b in zip([0] + inner, inner + [len(t)])]
+        used = pieces[0].count("\t")
+        for piece in pieces[1:]:
+            n = piece.count("\t")
+            nxt = copy.deepcopy(r)
+            set_run_text(nxt, piece, None, tabs[used:used + n])
+            used += n
+            cur.addnext(nxt)
+            cur = nxt
+        set_run_text(r, pieces[0], None, tabs[:pieces[0].count("\t")])
+
+
+def set_corner(p, styles, hedit):
+    """기호 바로 뒤 「 앞 빈칸 하나만 자간 CORNER_SP로(둘째 줄 자리·문단 자간은 그대로). 바꿨으면 True."""
+    g = corner_gap(para_text(p))
+    if g < 0:
+        return False
+    cut_runs(p, [g, g + 1])
+    pos = 0
+    for r in [r for r in para_runs(p) if r.find(T("hp:tbl")) is None]:
+        t = run_text(r)
+        at, pos = pos, pos + len(t)
+        if at == g and t == " " and r.find(T("hp:t")) is not None:
+            cid = r.get("charPrIDRef")
+            if styles.char.get(cid, {}).get("spacing", 0) == CORNER_SP:
+                return False
+            r.set("charPrIDRef", hedit.char_spacing(cid, CORNER_SP))
+            return True
+    return False
+
+
+def line_spacing(p, starts, deltas, styles, hedit, lay, floor, ceil):
+    """줄마다 자간(사용자 2026-12-23 조판 기준 4 — '줄마다 자간을 따로 잡되 줄임은 -18%까지, 넓힘은 +2%까지, 한 문단 안에서는 줄마다
+    거의 같게'). starts: 줄마다 첫 글자 번호(첫 줄은 0), deltas: 줄마다 지금 자간에 더할 값. 이름표까지는 그대로(fixed_cut), 첫 줄 머리
+    기호 폭이 바뀌면 둘째 줄 자리도 옮긴다. 이미 하한 밑인 조각(기호 뒤 「 앞 빈칸 등)은 그대로. 바꿨으면 True."""
+    intent = lay.intent_at(p, deltas[0], floor)
+    runs = [r for r in para_runs(p) if r.find(T("hp:tbl")) is None]
+    head = fixed_cut(runs)
+    cut_runs(p, list(starts[1:]) + ([head] if head else []))
+    hit, pos = False, 0
+    for r in [r for r in para_runs(p) if r.find(T("hp:tbl")) is None]:
+        t = run_text(r)
+        at, pos = pos, pos + len(t)
+        if r.find(T("hp:t")) is None or not t or pos <= head:
+            continue
+        k = max(i for i, s in enumerate(starts) if s <= at)
+        cid = r.get("charPrIDRef")
+        base = styles.char.get(cid, {}).get("spacing", 0)
+        new = spacing_after(base, deltas[k], floor, ceil)
+        if new != base:
+            r.set("charPrIDRef", hedit.char_spacing(cid, new))
+            hit = True
+    if hit and abs(intent - styles.para.get(p.get("paraPrIDRef"), {}).get("intent", 0)) >= 1:
+        p.set("paraPrIDRef", hedit.para_hang(p.get("paraPrIDRef"), -intent))
+    return hit
 
 
 def _cum(lay, p, k):

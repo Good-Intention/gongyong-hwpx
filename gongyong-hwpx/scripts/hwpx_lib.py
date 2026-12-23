@@ -1406,6 +1406,52 @@ def table_grid(tbl):
     return cells
 
 
+def head_rows(tbl):
+    """표의 머리 줄(제목행) 수 — 맨 위부터 머리 칸(header=1)이 든 줄, 그 줄에서 아래로 합친 칸이 덮는 줄까지."""
+    grid = table_grid(tbl)
+    marked = {r for r, c, rs, cs, tc in grid if tc.get("header") == "1"}
+    h = 0
+    while h in marked:
+        h = max([h + 1] + [r + rs for r, c, rs, cs, tc in grid if r == h])
+    return h
+
+
+def looks_head(tbl, styles):
+    """머리 칸 표시가 없는 표의 첫 줄이 머리 줄(제목행)로 보이는가 — 첫 줄 칸이 모두 짧은 한 줄 글이고, 모두 바탕색이 있거나 모두 굵은데 끝 줄은
+    그렇지 않을 때만(신청서처럼 '성명 | (빈칸)'으로 시작하는 양식 표를 머리 줄로 잘못 보지 않게). 맞으면 머리 줄 수, 아니면 0."""
+    grid = table_grid(tbl)
+    n = int(tbl.get("rowCnt", "1"))
+    first = [(c, rs, tc) for r, c, rs, cs, tc in grid if r == 0]
+    if n < 3 or len(first) < 2:
+        return 0
+    h = max(rs for _, rs, _ in first)
+    last = [tc for r, c, rs, cs, tc in grid if r + rs == n and r >= h]
+    texts = ["".join(para_text(cp) for cp in cell_paras(tc)).strip() for _, _, tc in first]
+    if h > 3 or h >= n - 1 or not last or any(not t or len(t) > 20 for t in texts[1:]) or len(texts[0]) > 20:
+        return 0
+
+    def filled(tc):
+        return styles.border.get(tc.get("borderFillIDRef"), {}).get("fill") not in (None, "#FFFFFF", "#ffffff")
+
+    def bold(tc):
+        runs = [r for cp in cell_paras(tc) for r in para_runs(cp) if run_text(r).strip()]
+        return bool(runs) and all(styles.char.get(r.get("charPrIDRef"), {}).get("bold") for r in runs)
+
+    heads = [tc for _, _, tc in first]
+    if all(filled(tc) for tc in heads) and not all(filled(tc) for tc in last):
+        return h
+    named = [tc for tc, t in zip(heads, texts) if t]
+    return h if all(bold(tc) for tc in named) and not all(bold(tc) for tc in last) else 0
+
+
+def repeat_head(tbl, h):
+    """표의 맨 위 h줄을 머리 칸으로 하고 '제목 줄 자동 반복'을 켠다 — 표가 다음 쪽으로 넘어가면 한글이 그 줄을 되풀이한다."""
+    tbl.set("repeatHeader", "1")
+    for r, c, rs, cs, tc in table_grid(tbl):
+        if r < h:
+            tc.set("header", "1")
+
+
 def cell_paras(tc):
     sub = tc.find(T("hp:subList"))
     return [p for p in sub if p.tag == T("hp:p")] if sub is not None else []

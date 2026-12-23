@@ -754,8 +754,8 @@ class TableFit:
             if changed:
                 text = para_text(nxt)
                 pp = self.st.para.get(nxt.get("paraPrIDRef"), {})
-                k = label_colon(text) if label_colon(text) and abs(pp.get("intent", 0)) > 0 else 0
-                k = k or len(split_marker(text)[0])
+                # ※·* 줄은 쌍점이 나와도 기호 다음 첫 글자에(사용자 2026-12-23 조판 기준 3)
+                k = len(split_marker(text)[0]) or (label_colon(text) if abs(pp.get("intent", 0)) > 0 else 0)
                 if pp.get("intent", 0):
                     hang = sum(ch[1] for ch in self.lay.chars(nxt)[:k])
                     nxt.set("paraPrIDRef", self.b.hedit.para_hang(nxt.get("paraPrIDRef"), hang))
@@ -1019,13 +1019,7 @@ class TableFit:
                 n_near, n_colon = self._tighten_near(tbl)
                 near += n_near
                 colon_tight += n_colon
-                for r, c, rs, cs, tc in table_grid(tbl):
-                    margin, words = self._cell_words(tbl, tc)
-                    if self._count_lines(margin, words, int(tc.find(T("hp:cellSz")).get("width", "0")), True)[1]:
-                        long = max((w for cp in cell_paras(tc) for w in para_text(cp).split()), key=len, default="")
-                        cut_words.append(long[:14])
-                if self._is_data_table(tbl):
-                    left += self._bad_wraps(tbl)
+                self._left_of(tbl, left, cut_words)
                 if not is_inner:
                     boxes_left += self._box_justify(tbl, table_grid(tbl))
                 units += self._fit_unit(p, self._main_size(tbl))
@@ -1093,6 +1087,24 @@ class TableFit:
                               "따로 열로 두세요(배점은 '지표(배점)'처럼 이름 뒤 괄호로)."))
         if msg:
             self.notes.append("; ".join(msg) + ".")
+        self._left_notes(left, cut_words)
+
+    def _left_of(self, tbl, left, cut_words):
+        """표 하나에서 글을 고쳐야 풀리는 칸(칸보다 긴 낱말·짧은 말만 넘어간 글)을 두 목록에 더한다."""
+        for r, c, rs, cs, tc in table_grid(tbl):
+            margin, words = self._cell_words(tbl, tc)
+            if self._count_lines(margin, words, int(tc.find(T("hp:cellSz")).get("width", "0")), True)[1]:
+                long = max((w for cp in cell_paras(tc) for w in para_text(cp).split()), key=len, default="")
+                cut_words.append(long[:14])
+        if self._is_data_table(tbl):
+            left += self._bad_wraps(tbl)
+
+    def left_again(self):
+        """맞춤 뒤에 칸 글이 바뀌었으면(새 쪽 첫 줄의 '〃'를 실제 글로) '남은 칸' 알림을 지금 상태로 다시 적는다 — 검사만과 같은 말이 되게."""
+        left, cut_words = [], []
+        for _, tbl, _, _ in self._fit_targets(None):
+            self._left_of(tbl, left, cut_words)
+        self.notes[:] = [m for m in self.notes if "짧은 말만 다음 줄로 넘어간 칸 글" not in m and "칸보다 긴 낱말" not in m]
         self._left_notes(left, cut_words)
 
     def _left_notes(self, left, cut_words):

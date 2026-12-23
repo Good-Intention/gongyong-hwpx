@@ -1,9 +1,10 @@
 # -*- coding: utf-8 -*-
-"""줄 맞춤(Fitter의 일부): 문단 통째 자간을 좁혀 끝 줄·벌어진 줄을 당기기, 둘째 줄 자리(조문 번호·화살표 뒤). 줄 바꿈을 넣지 않고 글자마다
-자간을 주지 않는다(v2.18 — 사람이 이어서 고칠 수 있게). 못 고친 줄은 글을 고치라고 알린다."""
+"""줄 맞춤(Fitter의 일부): 문단 통째 자간을 좁혀 끝 줄·벌어진 줄을 당기기, 그래도 오른쪽이 7% 넘게 비는 줄은 줄마다 자간(-18~+2%, 한 문단
+안에서는 거의 같게 — 사용자 2026-12-23 조판 기준 4), 기호 바로 뒤 「 앞 빈칸 줄이기(기준 3), 둘째 줄 자리(조문 번호·화살표 뒤). 줄 바꿈을
+넣지 않는다(v2.18). 못 고친 줄은 글을 고치라고 알린다."""
 from fit_base import *  # noqa: F401,F403 — 상수·공통 함수(HWPUNIT_PER_MM, T, re, copy …)
 from hwpx_lib import edit_run_text, fixed_head, plain_run, quote_indent  # noqa: E402
-from spaces import shift_spacing  # noqa: E402
+from spaces import line_spacing, set_corner, shift_spacing  # noqa: E402
 
 
 LONG_PARTICLE_RE = re.compile(r"\S+?(으로써|으로서|으로|에서|에게|에는|에도|까지|부터|보다|처럼|하여|되어|이라는|라는|이므로|하므로|하는|되는)$")
@@ -71,7 +72,15 @@ class LineFit:
         """문단 통째 자간을 d만큼(좁히기) — 이름표까지는 그대로 두고 뒤 내용만, 둘째 줄 자리도 새 폭으로(spaces.shift_spacing)."""
         shift_spacing(p, d, self.st, self.b.hedit, self.lay, FLOOR)
 
+    def corner_gaps(self):
+        """머리 기호 바로 뒤가 「이면 둘째 줄은 '기호 뒤 한 칸' 자리 그대로 두고 「 앞 빈칸만 줄인다(사용자 2026-12-23 조판 기준 3 — 「 앞이
+        한 칸 더 빈 것처럼 보이는 착시를 없앰). 한글이 빈칸에 줄 수 있는 자간은 -50%까지라 빈칸 폭의 절반만큼 당겨진다."""
+        n = sum(set_corner(p, self.st, self.b.hedit) for p, _ in self.text_boxes() if self.checked(p))
+        if n:
+            self.notes.append(f"머리 기호 바로 뒤가 「인 문단 {n}개는 「 앞 빈칸을 줄였습니다(둘째 줄은 기호 뒤 한 칸 자리 그대로).")
+
     def fit_lines(self):
+        self.corner_gaps()
         done = []
         for p, box_w in self.text_boxes():
             if not self.checked(p):
@@ -84,17 +93,25 @@ class LineFit:
             words = len("".join(c[0] for c in chs[s:e]).split())
             if used > full * SHORT_LAST and words > 1:
                 continue
-            for d in range(-1, FLOOR - 1, -1):
-                _, l2 = self.lay.para_lines(p, box_w, delta=d, shrink=SLACK, floor=FLOOR)
-                if len(l2) < len(lines):
-                    self.set_delta(p, d)
-                    done.append(d)
-                    break
+            d = self._pull_line(p, box_w, chs, lines)
+            if d is not None:
+                self.set_delta(p, d)
+                done.append(d)
         if done:
             self.notes.append(f"마지막 줄에 짧은 낱말만 남던 문단 {len(done)}개는 자간을 조금 줄여"
                               f"({pct_range(done)}) 한 줄을 줄였습니다.")
         self.fit_quotes()
         self.fit_sparse()
+
+    def _pull_line(self, p, box_w, chs, lines):
+        """한 줄을 없애는 자간 가운데 가장 덜 줄이는 값(없으면 None). 한 줄을 없애느라 오른쪽이 7% 넘게 비는 줄이 새로 생기는 값은 뺀다 —
+        끝 줄 한두 낱말보다 조판 기준 4(사용자 2026-12-23)가 먼저. 이것이 없어 만든 문서를 다시 다듬으면 첫 줄이 11% 비었음."""
+        was = bool(self.loose_lines(p, chs, lines))
+        for d in range(-1, FLOOR - 1, -1):
+            c2, l2 = self.lay.para_lines(p, box_w, delta=d, shrink=SLACK, floor=FLOOR)
+            if len(l2) < len(lines) and (was or not self.loose_lines(p, c2, l2)):
+                return d
+        return None
 
     @staticmethod
     def _orphan(cs, ls):
@@ -226,6 +243,87 @@ class LineFit:
                     break
         return pulled
 
+    def _line_plan(self, p, box_w, r, s0, chs_at):
+        """기준 값 r(지금 문단 자간 s0에 더할 값) 둘레 ±LINE_WIN 안에서 줄마다 자간을 골라 줄을 위에서부터 다시 짠다. 줄마다: 이미 93% 차면
+        기준 값, 아니면 다음 낱말을 끌어올리는 값 가운데 가장 덜 줄이는 값(어림 여유 SLACK 안), 그것도 안 되면 넓혀서(+2%까지) 93%에 닿는
+        가장 작은 값, 다 안 되면 기준 값. 돌려주는 것: (줄 첫 글자 번호들, 줄마다 더할 값, 줄 목록, 끝 줄 뺀 줄의 가장 낮은 채움) 또는 None."""
+        lo, hi = max(FLOOR - s0, r - LINE_WIN), min(LINE_CEIL - s0, r + LINE_WIN)
+        if lo > hi:
+            return None
+        ref = min(max(r, lo), hi)
+        condense = self.st.para.get(p.get("paraPrIDRef"), {}).get("condense", 0)
+        n = len(chs_at(0))
+        pos, starts, deltas, lines, rest_w = 0, [], [], [], None
+
+        def one(d):
+            cs = chs_at(d)
+            fw = self.lay.widths(p, box_w, d)[0] if not lines else rest_w
+            s, e, used, _ = self.lay.wrap(cs[pos:], fw, fw, condense)[0]
+            return pos + e, used, fw
+
+        while pos < n:
+            e0, u0, fw = one(ref)
+            pick = ref
+            if e0 < n and u0 / fw < LINE_GOAL:
+                pulls = [d for d in range(lo, ref) if (lambda x: x[0] > e0 and x[1] <= x[2] * SLACK)(one(d))]
+                if pulls:
+                    pick = max(pulls)
+                else:
+                    pick = next((d for d in range(ref + 1, hi + 1) if (lambda x: x[0] == e0 and x[1] / x[2] >= LINE_GOAL)(one(d))), ref)
+            e, used, fw = one(pick)
+            if e <= pos:
+                return None
+            if not lines:
+                rest_w = self.lay.widths(p, box_w, pick)[1]
+            starts.append(pos)
+            deltas.append(pick)
+            lines.append((pos, e, used, fw))
+            pos = e
+            cs = chs_at(pick)
+            while pos < n and cs[pos][0] in (" ", "　"):
+                pos += 1
+        fills = [u / a for _, _, u, a in lines[:-1]]
+        return starts, deltas, lines, (min(fills) if fills else 1.0)
+
+    def fit_line_spacing(self):
+        """문단 통째 자간으로도 오른쪽이 7% 넘게 비는 줄(끝 줄 빼고)이 남으면 줄마다 자간을 따로 잡는다(사용자 2026-12-23 조판 기준 4 — 윗줄
+        자간을 줄여 아랫줄 글을 끌어올리는 것이 먼저, 넓힘은 +2%까지, 줄임은 -18%까지, 한 문단 안에서는 줄마다 거의 같게). 기준 값을 0에서
+        한 칸씩 줄여 가며 모든 줄이 93% 차는 첫 값을 쓴다 — 줄 수가 늘거나 끝 줄에 외톨이 낱말이 새로 생기는 값은 뺀다. 자간만으로 안 되면
+        그대로 두고 글을 고치라고 알린다(fit_sparse). 줄 바꿈·탭이 든 문단은 그대로."""
+        done = []
+        for p, box_w in self.text_boxes():
+            text = para_text(p)
+            if not self.checked(p) or "\n" in text or "\t" in text:
+                continue
+            if self.st.para.get(p.get("paraPrIDRef"), {}).get("align") not in ("LEFT", "JUSTIFY", "DISTRIBUTE"):
+                continue
+            chs, lines = self.lay.para_lines(p, box_w)
+            if len(lines) < 2 or min(u / a for _, _, u, a in lines[:-1]) >= LINE_GOAL:
+                continue
+            s0 = self._content_spacing(p)
+            was = self._orphan(chs, lines)
+            cache = {}
+
+            def chs_at(d):
+                if d not in cache:
+                    cache[d] = self.lay.chars(p, d, FLOOR)
+                return cache[d]
+
+            for r in range(0, FLOOR - s0 - 1, -1):
+                got = self._line_plan(p, box_w, r, s0, chs_at)
+                if got is None:
+                    continue
+                starts, deltas, ls, low = got
+                if len(ls) > len(lines) or (self._orphan(chs, ls) and not was) or low < LINE_GOAL:
+                    continue
+                line_spacing(p, starts, deltas, self.st, self.b.hedit, self.lay, FLOOR, LINE_CEIL)
+                done.append(sorted({s0 + d for d in deltas}))
+                break
+        if done:
+            spread = sorted({v for vs in done for v in vs})
+            self.notes.append(f"오른쪽이 7% 넘게 비던 줄이 있는 문단 {len(done)}개는 줄마다 자간을 따로 잡아(자간 {spread[0]:+d}~{spread[-1]:+d}%, "
+                              "한 문단 안에서는 4%p 안) 아랫줄 글을 끌어올렸습니다.")
+
     def loose_lines(self, p, chs, lines):
         """끝 줄을 뺀 덜 찬 줄 번호들. 양쪽 정렬이면 빈칸이 크게 벌어지는 줄(loose_line), 왼쪽 정렬로 둔 본문 줄(build_rules.body_left —
         머리 기호·이름표가 있는 줄)이면 85%도 안 차 오른쪽 끝이 크게 비는 줄. 가운데 정렬 등은 보지 않는다. 줄 바꿈으로 끝나는 줄은 한글이
@@ -234,8 +332,9 @@ class LineFit:
         left = align == "LEFT" and p.getparent().tag != T("hp:subList") and bool(marker_level(text) or fixed_head(text))
         if align not in ("JUSTIFY", "DISTRIBUTE") and not left:
             return []
+        # 왼쪽 정렬 본문 줄은 오른쪽이 7% 넘게 비면(사용자 2026-12-23 조판 기준 4 — 옛 기준 85%)
         return [k for k, (s, e, used, avail) in enumerate(lines[:-1])
-                if (used / avail < LOOSE if left else loose_line(chs, s, e, used, avail))
+                if (used / avail < LINE_GOAL if left else loose_line(chs, s, e, used, avail))
                 and "\n" not in (chs[e - 1][0], chs[e][0] if e < len(chs) else "")]
 
     def fit_sparse(self):
@@ -244,9 +343,11 @@ class LineFit:
         if pulled:
             self.notes.append(f"다음 낱말이 넘어가 빈칸이 크게 벌어질 문단 {len(pulled)}개는 문단 자간을 줄여"
                               f"({pct_range(pulled)}) 그 낱말을 앞줄로 당겼습니다.")
-        self.arrow_hangs()
+        if getattr(self.b, "arrow_hang", False):  # 계획 arrow_hang: true일 때만(기본은 기호 다음 첫 글자 — 사용자 2026-12-23)
+            self.arrow_hangs()
         self.pull_short_ends()
         self._sparse_pass()  # 둘째 줄 자리가 바뀐 문단을 다시 — 안 재면 두 번째 다듬기가 또 바꿨음(평가 2026-11-09)
+        self.fit_line_spacing()
         loose = []
         for p, box_w in self.text_boxes():
             chs, lines = self.lay.para_lines(p, box_w)
@@ -363,7 +464,6 @@ class LineFit:
             lines = self._short_end(p, box_w) if self.checked(p) else None
             if lines is None:
                 continue
-            d = next((d for d in range(-1, FLOOR - 1, -1)
-                      if len(self.lay.para_lines(p, box_w, delta=d, shrink=SLACK, floor=FLOOR)[1]) < len(lines)), None)
+            d = self._pull_line(p, box_w, self.lay.para_lines(p, box_w)[0], lines)
             if d is not None:
                 self.set_delta(p, d)

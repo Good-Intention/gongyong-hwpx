@@ -2,6 +2,8 @@
 """쪽 맞춤(Fitter의 일부): □·○ 묶음 한 쪽에, 줄 간격·빈 줄·그래프 높이, 한 쪽 넘는 표, 빈 쪽 채우기, 참고 쪽 채우기."""
 from fit_base import *  # noqa: F401,F403 — 상수·공통 함수(HWPUNIT_PER_MM, T, re, copy …)
 
+DITTO = ("〃", "″", '"', "＂")  # '위와 같음' 표시만 든 칸
+
 
 class PageFit:
     # ------------------------------------------------------------ 쪽 맞춤
@@ -630,6 +632,7 @@ class PageFit:
                 else:
                     name = para_text(head).strip()[:10]
                 joined.append(name)
+        self.ref_lines()  # 이어지는 참고 쪽 맨 위 줄 — 쪽 채우기(3) 전에 넣어야 그 줄 높이만큼 덜 채움(2026-12-23 시험: 뒤에 넣으니 표 두 줄이 새 쪽으로)
         filled = []
         allp = self.paras()
         for pi, pg in enumerate(pages):  # 3) 남는 높이를 표 줄에 나눠 쪽 채우기
@@ -640,7 +643,13 @@ class PageFit:
                 continue
             first = chunks[pg["chunks"][0]]["body"][0]
             last_p = chunks[pg["chunks"][-1]]["body"][-1]
-            seg = allp[allp.index(first):allp.index(last_p) + 1]
+            i0 = allp.index(first)
+            back = i0
+            while back > 0 and (self._is_ref_line(allp[back - 1]) or self._blank(allp[back - 1])):
+                back -= 1
+            if back < i0 and self._is_ref_line(allp[back]):  # 쪽 맨 위 줄과 그 아래 빈 줄도 이 쪽 높이에
+                i0 = back
+            seg = allp[i0:allp.index(last_p) + 1]
             if self._stretch_rows(tbls, seg, lim):
                 filled.append(f"{pi + 1}번째 참고 쪽 +{self._last_add / HWPUNIT_PER_MM:.1f}mm")
         msg = []
@@ -651,3 +660,331 @@ class PageFit:
             msg.append("참고 쪽은 표 줄 높이를 글에 맞춘 뒤 남는 높이를 줄마다 나눠 쪽을 채웠습니다(" + ", ".join(filled) + ")")
         if msg:
             self.notes.append("; ".join(msg) + ".")
+
+    # ------------------------------------------------------------ 이어지는 참고 쪽 맨 위 줄
+    @staticmethod
+    def _is_ref_line(p):
+        """이어지는 참고 쪽 맨 위 줄(ref_lines가 넣은 것): 글 없는 한 줄·한 칸 표 하나만 든 문단 — 검사만·정돈은 이 줄을 글·표로 세지 않음."""
+        tables = para_tables(p)
+        if len(tables) != 1 or tables[0].get("rowCnt") != "1" or tables[0].get("colCnt") != "1" or para_text(p).strip():
+            return False
+        grid = table_grid(tables[0])
+        return len(grid) == 1 and not "".join(para_text(cp) for cp in cell_paras(grid[0][4])).strip()
+
+    def _ref_line(self, head):
+        """참고 머리표 문단을 본떠 아래선만 있는 한 칸 표 문단 — 표 너비·줄 높이·바깥 여백이 같아 선이 첫 쪽 머리표 아래선과 같은 자리에,
+        '참고1' 칸 왼쪽 끝부터 오른쪽 끝까지 이어진 한 줄로 그려진다. 칸 글은 비움(사람이 지우거나 옮기기 쉬움)."""
+        hdr = self.b.pkg.xml("Contents/header.xml")
+        fills = {bf.get("id"): bf for bf in hdr.iter(T("hh:borderFill"))}
+        line = copy.deepcopy(head)
+        tbl = para_tables(line)[0]
+        cells = [tc for *_, tc in table_grid(tbl)]
+        side = None
+        for tc in reversed(cells):  # 아래선이 있는 칸(제목 칸)의 선을 씀
+            bf = fills.get(tc.get("borderFillIDRef"))
+            b = bf.find(T("hh:bottomBorder")) if bf is not None else None
+            if b is not None and b.get("type") != "NONE":
+                side, keep = (b.get("type"), b.get("width"), b.get("color")), tc
+                break
+        if side is None:
+            return None
+        none = ("NONE", "0.1 mm", "#000000")
+        for tc in cells:
+            if tc is not keep:
+                tc.getparent().remove(tc)
+        keep.set("borderFillIDRef", self.b.hedit.border_sides(keep.get("borderFillIDRef"), {
+            "leftBorder": none, "rightBorder": none, "topBorder": none, "bottomBorder": side}))
+        keep.find(T("hp:cellAddr")).set("colAddr", "0")
+        keep.find(T("hp:cellSpan")).set("colSpan", "1")
+        keep.find(T("hp:cellSz")).set("width", tbl.find(T("hp:sz")).get("width"))
+        tbl.set("colCnt", "1")
+        cps = cell_paras(keep)
+        for cp in cps[1:]:
+            cp.getparent().remove(cp)
+        for r in para_runs(cps[0]):
+            for t in r.findall(T("hp:t")):
+                r.remove(t)
+        line.set("pageBreak", "1")
+        return line
+
+    @classmethod
+    def _split_tails(cls, ps):
+        """ref_lines가 쪽 경계에서 나눈 표의 뒤쪽 표 문단들: 이어지는 참고 쪽 맨 위 줄 바로 아래(사이는 빈 줄만)의 표로, 줄 바로 위 표와
+        칸 수·머리 줄 글이 같은 것(→ 앞쪽 표 문단). 앞쪽 표와 한 표로 친다 — ■ 제목을 따로 묻지 않음(한글이 다시 저장해 표시가 사라져도 알아봄)."""
+        def head(p):
+            tables = para_tables(p)
+            if not tables or not head_rows(tables[0]):
+                return None
+            h = head_rows(tables[0])
+            return tables[0].get("colCnt"), tuple("".join(para_text(cp) for cp in cell_paras(tc)).strip()
+                                                  for r, c, rs, cs, tc in table_grid(tables[0]) if r < h)
+
+        def before(k):
+            k -= 1
+            while k >= 0 and not para_tables(ps[k]) and not para_pics(ps[k]) and not para_text(ps[k]).strip():
+                k -= 1
+            return k
+
+        found = {}  # 뒤쪽 표 문단 → 바로 앞쪽 표 문단
+        for k, p in enumerate(ps):
+            if not para_tables(p) or cls._is_ref_line(p):
+                continue
+            j = before(k)
+            if j < 0 or not cls._is_ref_line(ps[j]):
+                continue
+            m = before(j)
+            if m >= 0 and head(p) is not None and head(p) == head(ps[m]):
+                found[p] = ps[m]
+        return found
+
+    def carry_heads(self, last=False):
+        """다음 쪽으로 넘어가는 표는 반드시 제목행(머리 줄)을 붙인다(사용자 2026-12-23 '다음페이지로 넘어간 큰 표는 반드시 제목행을 붙여주시오'):
+        머리 칸 표시나 '제목 줄 자동 반복'이 꺼진 견본 표가 쪽을 넘으면 켠다. 머리 줄 수는 계획(header_rows) → 머리 칸 표시 → 첫 줄 모양
+        (looks_head) 차례로 안다. 알 수 없는 표는 last일 때 알린다."""
+        self._carried = getattr(self, "_carried", [])
+        for _ in range(5):  # 머리 줄 높이가 더해져 뒤 표가 새로 쪽을 넘을 수 있어 바뀌지 않을 때까지
+            paras = self.paras()
+            where, _used = self.lay.paginate(paras, self.body_w, self.body_h - SAFETY)
+            unknown, changed = [], False
+            for k, p in enumerate(paras):
+                tables = para_tables(p)
+                if where[k][0] == where[k][1] or len(tables) != 1:
+                    continue
+                tbl = tables[0]
+                n = int(tbl.get("rowCnt", "1"))
+                if n < 3 or int(tbl.get("colCnt", "1")) < 2 or tbl in self.b.flow_tables or self._caption_content(tbl, table_grid(tbl)) is not None:
+                    continue
+                marked = head_rows(tbl)
+                if marked and tbl.get("repeatHeader") == "1":
+                    continue
+                h = marked or self.b.plan_heads.get(tbl, 0) or looks_head(tbl, self.st)
+                if 0 < h < n - 1:
+                    repeat_head(tbl, h)
+                    self._carried.append(self._table_name(tbl))
+                    changed = True
+                else:
+                    unknown.append(self._table_name(tbl))
+            if not changed:
+                break
+        self.ditto_tops()
+        if not last:
+            return
+        tops = getattr(self, "_split_dittos", []) + [name for _, name in self._dittos.values()]
+        if tops:
+            self.left_again()
+            self.notes.append(f"새 쪽에서 시작하는 표 줄의 ‘〃’ {len(tops)}칸을 앞쪽의 실제 글로 바꿔 적었습니다("
+                              + ", ".join(f"‘{t[:14]}{'…' if len(t) > 14 else ''}’" for t in list(dict.fromkeys(tops))[:4]) + ") — 나머지 ‘〃’는 그대로입니다.")
+        if self._carried:
+            self.notes.append(f"다음 쪽으로 넘어가는 표 {len(self._carried)}개(" + ", ".join(f"‘{t}…’" for t in self._carried[:3])
+                              + ")에 제목행 되풀이를 켰습니다(견본에는 꺼져 있었음).")
+        if unknown:
+            self.notes.append(f"다음 쪽으로 넘어가는 표 {len(unknown)}개(" + ", ".join(f"‘{t}…’" for t in unknown[:3])
+                              + "): 어느 줄이 제목행인지 알 수 없어 되풀이를 켜지 못했습니다 — 계획의 표 블록에 \"header_rows\": 1을 넣으세요.")
+
+    @staticmethod
+    def _cell_str(tc):
+        return " ".join(" ".join(para_text(cp) for cp in cell_paras(tc)).split())
+
+    def _fill_ditto(self, tbl, r, above=None):
+        """줄 r의 '〃'(위와 같음) 칸을 그것이 가리키는 위 칸의 글(모양째)로 바꾼다 — 새 쪽 첫 줄이 '〃'면 그 쪽만 보고는 뜻을 알 수 없음
+        (사용자 2026-12-23 '바꿔 적기' — 새 쪽 첫 줄만, 나머지는 그대로). above: 쪽 경계에서 나눈 앞쪽 표(뒤쪽 표 첫 줄의 위 칸은 거기 있음).
+        위 칸이 비었거나 그림·표가 들었거나 칸 수가 다르면 그대로 둔다. 돌려주는 것: [(칸, 원래 내용, 바꿔 적은 글)]."""
+        def up():
+            for t, end in ((tbl, r), (above, None)):
+                if t is None:
+                    continue
+                grid, h = table_grid(t), head_rows(t)
+                for x in range((int(t.get("rowCnt", "1")) if end is None else end) - 1, h - 1, -1):
+                    yield x, grid
+
+        done = []
+        for a, c, rs, cs, tc in table_grid(tbl):
+            if a != r or self._cell_str(tc) not in DITTO:
+                continue
+            src = None
+            for x, grid in up():
+                cell = next((g for g in grid if g[0] <= x < g[0] + g[2] and g[1] <= c < g[1] + g[3]), None)
+                if cell is None or self._cell_str(cell[4]) not in DITTO:
+                    src = cell
+                    break
+            old = tc.find(T("hp:subList"))
+            if src is None or src[1] != c or src[3] != cs or old is None or not self._cell_str(src[4]):
+                continue
+            new = src[4].find(T("hp:subList"))
+            if new is None or any(el.tag in (T("hp:tbl"), T("hp:pic"), T("hp:ctrl")) for el in new.iter()):
+                continue
+            tc.replace(old, copy.deepcopy(new))
+            done.append((tc, old, self._cell_str(src[4])))
+        return done
+
+    def ditto_reset(self):
+        """본문 표의 바꿔 적은 칸을 '〃'로 되돌린다 — 쪽 맞춤으로 새 쪽 첫 줄이 달라졌을 수 있어 다시 잡기 전에."""
+        for tc, (old, _) in getattr(self, "_dittos", {}).items():
+            tc.replace(tc.find(T("hp:subList")), old)
+        self._dittos = {}
+
+    def ditto_tops(self):
+        """쪽을 넘는 표마다 새 쪽에서 시작하는 첫 줄의 '〃'를 실제 글로(_fill_ditto). 앞에서부터 한 곳씩 — 글이 길어져 뒤 쪽이 밀리면 다시 어림.
+        쪽 끝에 3mm 안으로 걸치는 줄은 한글이 어느 쪽에 둘지 어림만으로 가르지 못하므로 그 줄과 다음 줄을 모두 바꾼다."""
+        self.ditto_reset()
+        tables = [para_tables(p)[0] for p in self.paras() if len(para_tables(p)) == 1]
+        if not any(self._cell_str(tc) in DITTO for t in tables for *_, tc in table_grid(t)):
+            return
+        for _ in range(200):
+            paras, hits = self.paras(), set()
+            for room in (self.body_h, self.body_h - SAFETY):
+                self.lay.paginate(paras, self.body_w, room)
+                for k, at in self.lay.row_pos.items():
+                    hits |= {(k, r) for r in range(1, len(at)) if at[r][0] > at[r - 1][0]}
+            done = []
+            for k, r in sorted(hits):
+                tables = para_tables(paras[k])
+                if len(tables) == 1 and tables[0] not in self.b.flow_tables and r >= head_rows(tables[0]):
+                    done = self._fill_ditto(tables[0], r)
+                if done:
+                    break
+            if not done:
+                return
+            self._dittos.update({tc: (old, name) for tc, old, name in done})
+
+    @staticmethod
+    def _table_name(tbl):
+        return next((para_text(cp).strip()[:8] for *_, tc in table_grid(tbl) for cp in cell_paras(tc) if para_text(cp).strip()), "표")
+
+    def _cut_row(self, p, at, pg, lim):
+        """쪽 pg로 넘어가는 표 문단 p를 나눌 줄: 새 쪽에서 시작하는(또는 쪽에 걸친) 첫 줄. 나눈 앞 표에는 표 바깥 아래 여백·문단 여분이 새로
+        붙으므로 그 몫까지 앞 쪽에 들어가게, 세로로 합친 칸이 걸치지 않게 앞으로 당긴다."""
+        tbl = para_tables(p)[0]
+        om = tbl.find(T("hp:outMargin"))
+        extra = self.lay.para_height(p, self.body_w)[3]
+        extra += int(om.get("top", "0")) + int(om.get("bottom", "0")) if om is not None else 0
+        spans = [(a, a + rs) for a, c, rs, cs, tc in table_grid(tbl) if rs > 1]
+        r = next((r for r, x in enumerate(at) if x[2] >= pg), 0)
+        while r > 1 and (at[r - 1][3] + extra > lim or any(a < r < b for a, b in spans)):
+            r -= 1
+        return r
+
+    def _split_table(self, p, r):
+        """표 문단 p를 줄 r 앞에서 두 표로 나눈다 — 앞 표는 줄 r 앞까지(맨 아래 선은 원래 표 끝 줄 것), 뒤 표는 제목행(머리 줄) 복사본 + 줄 r부터.
+        사용자 2026-12-23 '표 나눠서 선 넣고 다음페이지로 넘어간 큰 표는 반드시 제목행을 붙여주시오'. 새로 만든 뒤 표 문단(앞 표 바로 뒤에
+        넣음)을 돌려주고, 나눌 수 없으면(제목행을 모름, 세로로 합친 칸이 그 자리에 걸림) None."""
+        tables = para_tables(p)
+        if len(tables) != 1 or para_text(p).strip():
+            return None
+        tbl = tables[0]
+        grid = table_grid(tbl)
+        h, n = head_rows(tbl), int(tbl.get("rowCnt", "1"))
+        rows = [tr for tr in tbl if tr.tag == T("hp:tr")]
+        if not h or not h < r < n or len(rows) != n or any(a < r < a + rs for a, c, rs, cs, tc in grid):
+            return None
+        heights = self._row_heights(tbl)
+        tail = copy.deepcopy(p)
+        tail.set("pageBreak", "0")
+        for run in para_runs(tail):  # 구역·쪽 번호 같은 조종 조각은 앞 문단에만
+            for el in [x for x in run if x.tag in (T("hp:secPr"), T("hp:ctrl"))]:
+                run.remove(el)
+        t2 = para_tables(tail)[0]
+        for a, b in zip(grid, table_grid(t2)):
+            if a[4] in self.b.image_cells:
+                self.b.image_cells.add(b[4])
+        ends = {}  # 원래 표 끝 줄 칸의 아래 선 — 나눈 앞 표도 끝난 표로 보이게
+        for a, c, rs, cs, tc in grid:
+            if a + rs == n:
+                ends.update({x: tc.get("borderFillIDRef") for x in range(c, c + cs)})
+        for tr in rows[r:]:
+            tbl.remove(tr)
+        for a, c, rs, cs, tc in grid:
+            if a + rs == r and c in ends:
+                tc.set("borderFillIDRef", self.b.hedit.border_sides(tc.get("borderFillIDRef"), {"bottomBorder": ends[c]}))
+        for tr in [x for x in t2 if x.tag == T("hp:tr")][h:r]:
+            t2.remove(tr)
+        for a, c, rs, cs, tc in table_grid(t2):
+            if a >= r:
+                tc.find(T("hp:cellAddr")).set("rowAddr", str(a - r + h))
+        for t, hs in ((tbl, heights[:r]), (t2, heights[:h] + heights[r:])):
+            t.set("rowCnt", str(len(hs)))
+            t.find(T("hp:sz")).set("height", str(int(round(sum(hs)))))
+        self.b.plan_heads[t2] = h
+        self._split_dittos = getattr(self, "_split_dittos", []) + [name for _, _, name in self._fill_ditto(t2, h, above=tbl)]
+        self.lay.__dict__.pop("_groups_cache", None)
+        p.addnext(tail)
+        return tail
+
+    def ref_lines(self):
+        """두 쪽 넘게 이어지는 참고: 이어지는 쪽 맨 위(머리말이 아니라 본문 첫 줄 — 원래 참고 머리표와 같은 자리)에 머리표의 아래선을
+        왼쪽 끝부터 오른쪽 끝까지 이어진 한 줄로 넣는다(사용자 2026-11-29 '참고 상자의 아래줄 정도는 남겨두면 좋겠다. 같은 위치에' →
+        '연결된 하나의 선으로', 2026-12-23 조판 기준 1 '머리말에 넣지 말고 … 본문 맨 위에'). 그 쪽 글은 첫 쪽처럼 줄 아래 빈 줄 다음에서
+        시작한다 — 줄 문단에 쪽 나눔을 주고, 쪽 가운데서 갈리던 글 문단은 통째로 새 쪽으로. 쪽이 표 한가운데서 넘어가면 그 자리에서 표를 둘로
+        나누고(_split_table) 사이에 줄을 넣는다 — 뒤 표 맨 위에는 제목행을 붙인다(사용자 2026-12-23). 어림한 쪽 나눔 자리에 박히므로
+        사람이 앞쪽 글을 많이 고치면 줄이 쪽 가운데 남을 수 있다."""
+        lim = self.body_h - SAFETY
+        self.ditto_reset()  # 줄을 넣고 표를 나누면 쪽 경계가 달라짐 — 나눌 때 다시, 나머지는 carry_heads(last=True)가
+        added, skipped, cut = [], set(), 0
+        for _ in range(40):
+            paras = self.paras()
+            heads = [i for i, p in enumerate(paras) if self._is_ref_head(p)]
+            if not heads:
+                return
+            where, _ = self.lay.paginate(paras, self.body_w, lim)
+            first = {}
+            for k in range(len(paras)):
+                for pg in range(where[k][0], where[k][1] + 1):
+                    first.setdefault(pg, k)
+            hit = None
+            for pg in sorted(first):
+                k = first[pg]
+                if k <= heads[0] or pg <= where[heads[0]][0]:
+                    continue
+                head = paras[max(h for h in heads if h <= k)]
+                p = paras[k]
+                if where[k][0] < pg:  # 앞 쪽에서 이어진 문단
+                    if para_tables(p):  # 표 한가운데 — 새 쪽에서 시작하는(또는 쪽에 걸친) 첫 줄 앞에서 표를 나눔
+                        tail = self._split_table(p, self._cut_row(p, self.lay.row_pos.get(k) or [], pg, lim))
+                        if tail is None:
+                            skipped.add(p)
+                            continue
+                        cut += 1
+                        paras.insert(k + 1, tail)
+                        k += 1
+                    elif self.lay.para_height(p, self.body_w)[0] > lim * 0.8:
+                        skipped.add(p)
+                        continue
+                elif self._is_ref_head(p) or self._is_ref_line(p):
+                    continue
+                before = next((q for q in reversed(paras[:k]) if not self._blank(q)), None)
+                if before is not None and self._is_ref_line(before):
+                    skipped.add(p)  # 줄만 앞 쪽에 남고 넘어온 문단 — 또 넣으면 줄만 있는 쪽이 끝없이 늘어남
+                    continue
+                hit = (k, head)
+                break
+            if hit is None:
+                break
+            k, head = hit
+            line = self._ref_line(head)
+            if line is None:
+                return
+            while k < len(paras) - 1 and self._blank(paras[k]) and paras[k].get("pageBreak") != "1":
+                paras[k].getparent().remove(paras[k])  # 쪽 맨 위 빈 줄은 빼고 줄 아래 빈 줄을 첫 쪽과 같게
+                k += 1
+            p = paras[k]
+            p.addprevious(line)
+            gap = head.getnext()
+            while gap is not None and gap.tag == T("hp:p") and self._blank(gap):
+                g = copy.deepcopy(gap)
+                g.set("pageBreak", "0")
+                p.addprevious(g)
+                gap = gap.getnext()
+            p.set("pageBreak", "0")
+            self.forced.discard(p)
+            name = para_text(cell_paras(table_grid(para_tables(head)[0])[0][4])[0]).strip()
+            added.append(name)
+        if added:
+            names = ", ".join(f"‘{n}’" for n in dict.fromkeys(added))
+            self.notes.append(f"두 쪽 넘게 이어지는 참고({names}) 쪽 맨 위 {len(added)}곳에 참고 머리표 아래선과 같은 자리의 줄을 넣었습니다"
+                              "(본문 첫 줄 — 앞쪽 글을 많이 고치면 한글에서 줄이 쪽 맨 위에 있는지 보세요).")
+        if cut:
+            self.notes.append(f"쪽을 넘는 참고 표를 쪽 경계 {cut}곳에서 나누고 뒤 표에도 제목행을 붙였습니다 — 줄을 더하거나 빼서 쪽이 달라지면 "
+                              "두 표 사이에서 줄을 옮기세요.")
+        if skipped:
+            self.notes.append(f"참고 {len(skipped)}곳은 이어지는 쪽이 나눌 수 없는 표(세로로 합친 칸이 쪽 경계에 걸림 등)·긴 글 한가운데서 시작해 "
+                              "쪽 맨 위 줄을 넣지 않았습니다.")

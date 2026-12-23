@@ -41,7 +41,7 @@ from layout import FIT_FLOOR, Layout, Metrics  # noqa: E402
 from spaces import lead_to_margin, shift_spacing  # noqa: E402
 from build_base import DATE_LINE_RE, SKILL_VERSION, read_doc_meta  # noqa: E402
 from fit_base import LOOSE, REF_RE  # noqa: E402
-from hwpx_lib import fix_note  # noqa: E402
+from hwpx_lib import fix_note, head_rows, looks_head, repeat_head  # noqa: E402
 from fit_lines import loose_hint  # noqa: E402
 from fit_tables import TableFit  # noqa: E402 — 제목 걸친 상자 찾기(_caption_content)를 작성 모드와 같게
 
@@ -550,8 +550,10 @@ class Tidier:
         if not mark:
             return 0
         # 괄호 이름표 뒤 둘째 줄은 늘 '(' 자리(머리 기호 뒤) — 사용자 2026-11-26 '늘 ( 자리로'(11-15 '개조식이면 )에'를 바꿈).
-        # 사용자가 기준을 '이름표'로 밝히면(--hang-at 이름표 → narrative=False) 이름표 ')' 뒤. 쌍점 꼴은 그대로 쌍점 뒤
-        return (0 if self._fake(t, pre) or narrative else label_content(t)) or label_colon(t) or len(pre)
+        # 사용자가 기준을 '이름표'로 밝히면(--hang-at 이름표 → narrative=False) 이름표 ')' 뒤. 쌍점이 나와도 기호 다음 첫 글자
+        # (사용자 2026-12-23 조판 기준 3 — '기호 뒤 말이 짧고 쌍점이 나와도 쌍점 뒤 글자에 맞추지 않는다'). 작성자가 쌍점 뒤에
+        # 맞춰 둔 문단은 작성자 서식이라 그대로(aligned_spots)
+        return (0 if self._fake(t, pre) or narrative else label_content(t)) or len(pre)
 
     @staticmethod
     def _fake(t, pre):
@@ -567,15 +569,16 @@ class Tidier:
         return k
 
     def head_kind(self, text):
-        pre, _, t = self.split(text)
-        return "이름표" if label_content(t) and not self._fake(t, pre) else ("쌍점" if label_colon(t) else "머리 기호")
+        pre, mark, t = self.split(text)
+        return "이름표" if label_content(t) and not self._fake(t, pre) else ("쌍점" if label_colon(t) and not mark else "머리 기호")
 
     def aligned_spots(self, text):
         """작성자가 둘째 줄을 맞춰 두었을 만한 자리(글자 위치): 머리 기호 뒤·괄호 이름표 뒤·'항목 : ' 쌍점 뒤.
         지금 내어쓰기가 이 가운데 하나와 맞으면 작성자의 맞춤으로 보고 그대로 둔다(사람이 쓴 15쪽 계획서 첫 시험: 쌍점 뒤에 맞춘
-        28.8mm 내어쓰기를 머리 기호 뒤 13.8mm로 줄여 버렸음)."""
+        28.8mm 내어쓰기를 머리 기호 뒤 13.8mm로 줄여 버렸음). 쌍점 뒤는 머리 기호 없는 줄만 — -·○·※·□ 줄은 쌍점이 나와도 기호 다음
+        첫 글자가 맞는 자리(사용자 2026-12-23 조판 기준 3 '쌍점 뒤 글자에 맞추지 않는다')."""
         pre, mark, t = self.split(text)
-        return {k for k in (len(pre) if mark else 0, 0 if self._fake(t, pre) else label_content(t), label_colon(t)) if k}
+        return {k for k in (len(pre) if mark else 0, 0 if self._fake(t, pre) else label_content(t), 0 if mark else label_colon(t)) if k}
 
     @staticmethod
     def _em_at(chs, k):
@@ -1449,6 +1452,43 @@ class Tidier:
         if tbl.get("pageBreak") != "CELL" or pos is None or pos.get("treatAsChar") == "1":
             return False
         return any(self._wide(tc, w) and len(cell_paras(tc)) >= 2 for tc, w, _ in self._cells(tbl))
+
+    def carry_heads(self):
+        """다음 쪽으로 넘어가는 표는 반드시 제목행(머리 줄)을 붙인다(사용자 2026-12-23 '다음페이지로 넘어간 큰 표는 반드시 제목행을 붙여주시오'):
+        첫 줄이 머리 줄인데 '제목 줄 자동 반복'이 꺼진 표가 쪽을 넘으면 켠다(글·줄은 그대로). 첫 줄이 머리 줄인지 모르는 표는 알리기만."""
+        skip, unknown = self._skip_tables(), []
+        for sec in self.secs:
+            body_w, body_h = self.box(sec)
+            paras = [p for p in sec if p.tag == T("hp:p")]
+            for _ in range(5):  # 되풀이된 줄만큼 뒤 표가 새로 쪽을 넘을 수 있음
+                self.lay.row_cache = None
+                where, _used = self.lay.paginate(paras, body_w, body_h)
+                unknown_here, changed = [], False
+                for k, p in enumerate(paras):
+                    tables = para_tables(p)
+                    if where[k][0] == where[k][1] or len(tables) != 1 or tables[0] in skip:
+                        continue
+                    tbl = tables[0]
+                    n = int(tbl.get("rowCnt", "1"))
+                    if n < 3 or int(tbl.get("colCnt", "1")) < 2:
+                        continue
+                    marked = head_rows(tbl)
+                    if marked and tbl.get("repeatHeader") == "1":
+                        continue
+                    h = marked or looks_head(tbl, self.styles)
+                    if 0 < h < n - 1:
+                        repeat_head(tbl, h)
+                        self.touched.add(p)
+                        self._mark_row(tbl, 0, "다음 쪽으로 넘어가는 표에 제목행 되풀이를 켬")
+                        changed = True
+                    else:
+                        unknown_here.append(tbl)
+                if not changed:
+                    break
+            unknown += unknown_here
+        if unknown:
+            self.notes.append(f"다음 쪽으로 넘어가는 표 {len(unknown)}개는 첫 줄이 제목행인지 알 수 없어 되풀이를 켜지 않았습니다 — 제목행이면 한글에서 첫 줄 "
+                              "칸을 고르고 [표/셀 속성]의 '제목 셀'과 '제목 줄 자동 반복'을 켜세요.")
 
     def _split_row(self, tbl, r, keep):
         """줄 r을 둘로: 보고글 칸의 앞 keep문단은 그 줄에, 나머지는 바로 아래 새 줄로. 다른 칸(구분 제목 등)은 두 줄 모두에 같게
@@ -2553,6 +2593,7 @@ class Tidier:
             self.hangs()
             self.hangs_again()
             self.quote_fit()
+            self.carry_heads()  # 사람이 줄을 더해 새로 쪽을 넘은 표
             self.num_gaps()
             self._lead_starts()
             self.hang_verify()
@@ -2583,6 +2624,7 @@ class Tidier:
             self.cell_keep()
             self.row_heights()  # 칸 높이 여유를 쓰는 단계(줄 간격·○ 간격) 뒤에 남은 빈 곳만
             self.cell_pads()  # 줄 높이를 줄인 뒤에 — 먼저 넣으면 줄 높이 맞춤이 여백 몫까지 줄여 두 번째 정돈에서 다시 넣음
+            self.carry_heads()  # 쪽 끝 줄 손질이 되풀이된 줄 높이까지 셈하게 바로 앞에
             self.row_pages()  # 줄 높이·여백이 정해진 뒤 쪽 끝 줄 넘기기·나누기
             self.num_gaps()
             self._lead_starts()

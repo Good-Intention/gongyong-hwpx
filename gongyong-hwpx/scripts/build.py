@@ -39,6 +39,7 @@ class Builder(FillPart, RulesPart):
         self.law_paras = {}  # 참고 근거법령 조문 줄 → ○ 글자 자리(law_refs) — 인용 글이라 조문 상자처럼 다룸
         self.image_cells = set()  # 배경 그림을 넣은 칸(줄 높이를 늘리지 않음 — 비율 유지)
         self.flow_tables = set()  # 투명 선 도표 표(fit이 칸 너비를 다시 나누지 않음)
+        self.plan_heads = {}  # 계획 표 → 머리 줄(제목행) 수 — 다음 쪽으로 넘어가면 되풀이(fit_pages carry_heads)
         self.image_aspect = {}  # 배경 그림 칸 → 그림 가로/세로(fit이 칸 너비·줄 높이를 비율에 맞춤)
         self.image_notes = []
         self.styles = Styles(pkg.xml("Contents/header.xml"))
@@ -368,6 +369,8 @@ class Builder(FillPart, RulesPart):
             self.body_left(every=bool(left) or (self.blank_rhythm and not self.narrative), labels=opts.get("align_labels", not self.narrative))
         # 괄호 이름표 뒤 둘째 줄은 늘 '(' 자리(머리 기호 뒤) — 사용자 2026-11-26 '늘 ( 자리로'(11-15 '개조식이면 )에'를 바꿈).
         # 계획 label_hang: true면 옛 방식(개조식은 이름표 ')' 뒤 첫 글자)
+        # 화살표 뒤 첫 글자 밑에 둘째 줄 맞추기(2026-11-01)는 계획 arrow_hang: true일 때만 — 기본은 '언제나 기호 다음 첫 글자'(사용자 2026-12-23 조판 기준 3)
+        self.arrow_hang = bool(opts.get("arrow_hang", False))
         if self.colons or opts.get("label_hang", False):
             self.colon_hang(colons=self.colons, labels=opts.get("label_hang", False))
         self.fit_notes = []
@@ -394,11 +397,13 @@ class Builder(FillPart, RulesPart):
             f.fit_lines()
             f.fit_long_tables()  # 한 쪽을 조금 넘는 표는 줄 높이를 줄여 한 쪽에(쪽 맞춤이 묶음째 다음 쪽으로 넘기게)
             f.order_hints()  # 쪽 나눔을 박기 전, 같은 조건으로 순서 바꾸기를 견줌
+            f.carry_heads()  # 다음 쪽으로 넘어가는 표는 제목행을 되풀이 — 되풀이된 줄 높이까지 쪽 맞춤이 셈하게 먼저
             f.fit_pages()
             f.relieve_pads()
             f.spread_pages()
-            f.fit_refs()
+            f.fit_refs()  # 이어지는 참고 쪽 맨 위 줄(ref_lines)도 이 안에서 — 쪽 채우기 전에
             f.fit_cover()
+            f.carry_heads(last=True)  # 쪽 맞춤 뒤에 새로 쪽을 넘는 표까지
             f.drop_moot_order_hint()  # 맞춘 문서가 이미 그만큼 좋으면 순서 바꾸기 알림은 뺌
             f.report_short_ends()  # 짧은 끝 줄('한 줄 줄이기 후보' 등)을 다 맞춘 문서에서(검사만과 같게)
             rep = f.report()

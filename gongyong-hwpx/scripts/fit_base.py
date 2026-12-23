@@ -14,7 +14,7 @@ import re
 from style_profile import P as PROFILE  # noqa: E402 — 기준값(assets/profile.json)
 from hwpx_lib import (HWPUNIT_PER_MM, UNIT_RE, T, cell_paras, head_length, is_blank, is_struct, label_colon, label_content, marker_level,
                       page_info, para_pics, para_runs, para_tables, para_text, run_text, set_run_text, split_marker, table_grid,
-                      is_table_title, TABLE_TITLE_MARK, etree, fix_note, pct_range, NUM_CHARS)
+                      is_table_title, TABLE_TITLE_MARK, etree, fix_note, head_rows, looks_head, pct_range, repeat_head, NUM_CHARS)
 from layout import Layout, spacing_after
 
 
@@ -42,6 +42,11 @@ PULL = 0.97                  # 줄을 채운 비율이 이보다 낮으면 자�
 SPREAD_EM = 0.8              # 빈칸 하나가 글자 폭의 이만큼 넘게 늘어나도 '크게 벌어진 줄'(빈칸이 적은 줄 — LOOSE와 함께, 2026-11-18)
 LOOSE = 0.85                # 맞춘 뒤에도 줄이 이보다 덜 차면 '빈칸이 크게 벌어짐'으로 알림(글을 고치라고)
 SLACK = 0.995                # 자간을 바꿔 볼 때 쓸 수 있는 폭을 이만큼만 쓴다고 보고 어림(어림 오차 대비)
+# 줄 끝 빈 곳(사용자 2026-12-23 조판 기준 4): 본문에서 오른쪽이 7% 넘게 비는 줄이 없게 — 윗줄 자간을 줄여 아랫줄 글을 끌어올리는 것이 먼저,
+# 넓힘은 +2%까지만, 줄마다 따로 잡되 한 문단 안에서는 거의 같게(기준 값 둘레 ±LINE_WIN — 줄 사이 차이 4%p 안, 이 폭은 도구가 정함)
+LINE_GOAL = 0.93
+LINE_CEIL = 2
+LINE_WIN = 2
 NUMERIC_RE = re.compile(r"^[△▲▽▼+\-−]?[\d,]+(\.\d+)?\s*(%|대|건|곳|개|명|회|원|천원|만원|백만원|억원|점|일|개사)?$")
 # 날짜·시기·기간 칸('26. 11. · '27. 1.~ · 11. 2.~11. 6. · 22:00~02:00 · 4/4분기) — 금액이 아닌 숫자라 가운데 정렬
 _ONE_DATE = r"[’']?\d{1,4}(?:\s*[.:/년월일]\s*\d{1,2})*\s*[.년월일]?\s*(?:분기|주차?|주)?\s*(?:\([월화수목금토일]\))?"

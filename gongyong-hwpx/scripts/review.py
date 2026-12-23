@@ -200,6 +200,9 @@ class Inspector:
             f = Fitter(b)
             f.lay.move_whole = False  # 쪽 나눔을 박지 않음 — 한글이 하는 대로 셈
             f.keep_table_pt = int(read_doc_meta(self.pkg).get("table_pt", 0)) or None
+            # 쪽 경계에서 나눈 참고 표는 나누기 전 한 표로 정한 칸 너비 그대로 — 반쪽씩 다시 맞추면 만들 때와 다른 말을 함(2026-12-23)
+            halves = Fitter._split_tails([p for p in b.sec if p.tag == T("hp:p")])
+            b.fixed_widths |= {t for tail, front in halves.items() for q in (tail, front) for t in para_tables(q)}
             if tables:
                 f.fit_tables()
                 f.fit_tables(again=True)
